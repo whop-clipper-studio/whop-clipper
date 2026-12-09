@@ -1,0 +1,39 @@
+# Environment files (secret files only)
+.env
+.env.local
+.env.production
+
+# Python
+.venv/
+__pycache__/
+*.pyc
+*.pyo
+*.pyd
+.Python
+*.so
+.Python
+env/
+venv/
+ENV/
+
+# Data directories
+raw_clips/
+ready_to_post/
+
+# Cookies
+cookies.txt
+
+# Logs
+*.log
+logs/
+
+# IDE
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+
+# OS
+.DS_Store
+Thumbs.db

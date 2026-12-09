@@ -1,0 +1,21 @@
+[
+  {
+    "id": "sample_campaign",
+    "name": "Viral Shorts Campaign",
+    "platform": "tiktok_whop",
+    "cpm_usd": 2.5,
+    "max_payout_usd": 150.0,
+    "min_views": 10000,
+    "required_hashtags": ["#viral", "#shorts", "#trending"],
+    "rules": {
+      "min_duration": 20,
+      "max_duration": 45,
+      "vertical_only": true,
+      "first_2sec_climax": true
+    },
+    "source_channels": [
+      "UCs6nmQViDpUw0nuIx9c_WvA"
+    ],
+    "active": true
+  }
+]
