@@ -17,5 +17,55 @@
       "UCs6nmQViDpUw0nuIx9c_WvA"
     ],
     "active": true
+  },
+  {
+    "id": "hintora_ai",
+    "name": "Hintora.ai Mashup Campaign",
+    "platform": "contentrewards",
+    "cpm_usd": 2.0,
+    "max_payout_usd": 250.0,
+    "min_views": 2000,
+    "required_hashtags": ["#hintora_partner"],
+    "rules": {
+      "min_duration": 20,
+      "max_duration": 26,
+      "vertical_only": true,
+      "creator_max_share": 0.45,
+      "hook_duration_sec": 7,
+      "hook_max_duration_sec": 10,
+      "screen_duration_sec": 12,
+      "screen_max_duration_sec": 16,
+      "punch_zoom_first_sec": 2,
+      "punch_zoom_factor": 1.08,
+      "cta_question": "Which app would you ask it about first?",
+      "cta_last_sec": 3,
+      "hook_text_start_sec": 0,
+      "hook_text_end_sec": 3
+    },
+    "source_channels": [],
+    "creators_dir": "raw_clips/hintora/creators",
+    "screens_dir": "raw_clips/hintora/screens",
+    "active": true
+  },
+  {
+    "id": "mena_tech_talks",
+    "name": "MENA Tech Talks Campaign",
+    "platform": "contentrewards",
+    "cpm_usd": 1.0,
+    "max_payout_usd": 150.0,
+    "min_views": 10000,
+    "required_hashtags": [],
+    "required_mention": "@foundingmenashow",
+    "audience_rule": "50% US+UK",
+    "rules": {
+      "min_duration": 20,
+      "max_duration": 26,
+      "vertical_only": true,
+      "source_channel": "@FoundingMENAShow"
+    },
+    "source_channels": [
+      "UC_foundingsmenashow_channel_id"
+    ],
+    "active": true
   }
 ]

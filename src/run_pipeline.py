@@ -40,14 +40,14 @@ def parse_arguments() -> argparse.Namespace:
         formatter_class=argparse.RawDescriptionHelpFormatter,
         epilog='''
 Examples:
-  # Dry run - analyze transcript only
+  # YouTube clip mode (default)
   python src/run_pipeline.py --url "https://youtube.com/watch?v=..." --dry-run
-  
-  # Full pipeline with default campaign
-  python src/run_pipeline.py --url "https://youtube.com/watch?v=..."
-  
-  # Specific campaign with multiple clips
   python src/run_pipeline.py --url "https://youtube.com/watch?v=..." --campaign-id sample_campaign --max-clips 3
+
+  # Mashup mode (Hintora.ai, MENA Tech Talks)
+  python src/run_pipeline.py --mode mashup --campaign-id hintora_ai --dry-run
+  python src/run_pipeline.py --mode mashup --campaign-id hintora_ai --max-clips 2
+  python src/run_pipeline.py --mode mashup --campaign-id mena_tech_talks
 
   # GitHub Actions compatible
   python src/run_pipeline.py --url "${{ secrets.VIDEO_URL }}" --campaign-id "${{ secrets.CAMPAIGN_ID }}"
@@ -55,24 +55,32 @@ Examples:
     )
     
     parser.add_argument(
+        '--mode',
+        type=str,
+        choices=['clip', 'mashup'],
+        default='clip',
+        help='Pipeline mode: clip (YouTube) or mashup (local files) (default: clip)'
+    )
+    
+    parser.add_argument(
         '--url',
         type=str,
-        required=True,
-        help='YouTube video URL to process'
+        required=False,
+        help='YouTube video URL to process (required for clip mode)'
     )
     
     parser.add_argument(
         '--campaign-id',
         type=str,
         default=None,
-        help='Campaign ID to use (default: first active campaign)'
+        help='Campaign ID to use (default: first active campaign for clip mode)'
     )
     
     parser.add_argument(
         '--max-clips',
         type=int,
         default=1,
-        help='Maximum number of clips to generate (default: 1)'
+        help='Maximum number of clips/cuts to generate (default: 1 for clip, 2 for mashup)'
     )
     
     parser.add_argument(
@@ -87,15 +95,17 @@ Examples:
         help='Enable verbose output'
     )
     
+    parser.add_argument(
+        '--no-notify',
+        action='store_true',
+        help='Skip Telegram notification even if credentials are set'
+    )
+    
     return parser.parse_args()
 
 
-def validate_inputs(url: str, campaign_id: Optional[str], dry_run: bool) -> tuple:
-    """Validate all inputs before processing.
-    
-    Returns:
-        Tuple of (video_id, campaign, error_message)
-    """
+def validate_clip_inputs(url: str, campaign_id: Optional[str], dry_run: bool) -> tuple:
+    """Validate inputs for clip mode."""
     # Validate URL
     video_id = extract_video_id(url)
     if not video_id:
@@ -117,25 +127,14 @@ def validate_inputs(url: str, campaign_id: Optional[str], dry_run: bool) -> tupl
     return video_id, campaign, None
 
 
-def run_pipeline(url: str, campaign_id: Optional[str], max_clips: int, dry_run: bool, verbose: bool) -> int:
-    """Run the complete clipping pipeline.
-    
-    Args:
-        url: YouTube video URL
-        campaign_id: Optional campaign ID
-        max_clips: Maximum clips to generate
-        dry_run: If True, skip download/render/send
-        verbose: Enable verbose output
-        
-    Returns:
-        Exit code (0 = success, non-zero = error)
-    """
+def run_clip_pipeline(url: str, campaign_id: Optional[str], max_clips: int, dry_run: bool, verbose: bool) -> int:
+    """Run the YouTube clipping pipeline."""
     print("=" * 60)
-    print("Whop Content Rewards Clipping Pipeline")
+    print("Whop Content Rewards Clipping Pipeline (Clip Mode)")
     print("=" * 60)
     
     # Validate inputs
-    video_id, campaign, error = validate_inputs(url, campaign_id, dry_run)
+    video_id, campaign, error = validate_clip_inputs(url, campaign_id, dry_run)
     if error:
         print(f"Error: {error}")
         return 1
@@ -226,18 +225,91 @@ def run_pipeline(url: str, campaign_id: Optional[str], max_clips: int, dry_run: 
     return 0
 
 
+def run_mashup_pipeline(campaign_id: str, max_clips: int, dry_run: bool, verbose: bool, notify: bool) -> int:
+    """Run the mashup pipeline for local Google-Drive campaigns."""
+    # Import here to avoid circular imports
+    from mashup_agent import run_mashup_pipeline as run_mashup
+    
+    print("=" * 60)
+    print("Whop Content Rewards Mashup Pipeline")
+    print("=" * 60)
+    
+    # Validate campaign exists
+    campaign = get_campaign_by_id(campaign_id)
+    if not campaign:
+        print(f"Error: Campaign not found: {campaign_id}")
+        return 1
+    
+    if not campaign.get('active'):
+        print(f"Error: Campaign is not active: {campaign_id}")
+        return 1
+    
+    print(f"\nCampaign: {campaign.get('name', campaign_id)}")
+    print(f"Max cuts: {max_clips}")
+    print(f"Dry run: {dry_run}")
+    print(f"Notify: {notify}")
+    
+    results = run_mashup(campaign_id, max_clips, dry_run, notify)
+    
+    if 'error' in results:
+        print(f"Error: {results['error']}")
+        return 1
+    
+    if dry_run:
+        print("\n[DRY RUN] Would generate the following cuts:")
+        for cut in results.get('cuts', []):
+            print(f"  Cut {cut['cut_index'] + 1}: {cut.get('total_duration', 0):.1f}s, creator share {cut.get('creator_share', 0)*100:.1f}%")
+        return 0
+    
+    if results.get('cuts_generated', 0) == 0:
+        print("No cuts generated")
+        return 1
+    
+    # Summary
+    print("\n" + "=" * 60)
+    print(f"Mashup Complete: {results['cuts_generated']} cuts generated")
+    print("=" * 60)
+    
+    for cut in results.get('cuts', []):
+        print(f"  {cut.get('output_path', 'N/A')}")
+    
+    return 0
+
+
 def main() -> int:
     """Main entry point."""
     args = parse_arguments()
     
     try:
-        return run_pipeline(
-            url=args.url,
-            campaign_id=args.campaign_id,
-            max_clips=args.max_clips,
-            dry_run=args.dry_run,
-            verbose=args.verbose
-        )
+        if args.mode == 'mashup':
+            # For mashup mode, campaign-id is required
+            if not args.campaign_id:
+                print("Error: --campaign-id is required for mashup mode")
+                return 1
+            
+            # Default max-clips to 2 for mashup
+            max_clips = args.max_clips if args.max_clips > 0 else 2
+            
+            return run_mashup_pipeline(
+                campaign_id=args.campaign_id,
+                max_clips=max_clips,
+                dry_run=args.dry_run,
+                verbose=args.verbose,
+                notify=not args.no_notify
+            )
+        else:
+            # Clip mode (default)
+            if not args.url:
+                print("Error: --url is required for clip mode")
+                return 1
+            
+            return run_clip_pipeline(
+                url=args.url,
+                campaign_id=args.campaign_id,
+                max_clips=args.max_clips,
+                dry_run=args.dry_run,
+                verbose=args.verbose
+            )
     except KeyboardInterrupt:
         print("\nInterrupted by user")
         return 130
