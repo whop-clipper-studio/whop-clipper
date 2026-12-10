@@ -7,9 +7,10 @@ A production-ready, $0-budget video clipping pipeline for creating TikTok/Whop S
 This pipeline automates the process of:
 1. **Scouting** - Extracting video transcripts without downloading entire videos
 2. **Hook Detection** - Analyzing transcripts to identify viral clip segments
-3. **Clipping** - Downloading and rendering optimized short clips
-4. **Mashup** - Combining creator footage with screen recordings for Google-Drive campaigns
-5. **Notification** - Sending finished clips to Telegram
+3. **Virality Prediction** - Scoring clip candidates 0-100 across multiple dimensions
+4. **Clipping** - Downloading and rendering optimized short clips
+5. **Mashup** - Combining creator footage with screen recordings for Google-Drive campaigns
+6. **Notification** - Sending finished clips to Telegram
 
 ## Project Structure
 
@@ -25,7 +26,8 @@ whop-clipper/
 │   ├── config.py         # Configuration loader
 │   ├── scout_agent.py    # Video scouting and transcript fetching
 │   ├── hook_agent.py     # LLM-based clip proposal generation
-│   ├── clipper_agent.py  # yt-dlp and ffmpeg processing
+│   ├── virality_agent.py # Virality scoring and ranking (0-100)
+│   ├── clipper_agent.py  # yt-dlp and ffmpeg processing with WAV extraction
 │   ├── mashup_agent.py   # Google-Drive mashup campaign support
 │   ├── notifier_agent.py # Telegram video delivery
 │   └── run_pipeline.py   # Main CLI runner

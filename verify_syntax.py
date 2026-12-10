@@ -10,6 +10,8 @@ files = [
     'src/hook_agent.py',
     'src/clipper_agent.py',
     'src/notifier_agent.py',
+    'src/mashup_agent.py',
+    'src/virality_agent.py',
     'src/run_pipeline.py'
 ]
 

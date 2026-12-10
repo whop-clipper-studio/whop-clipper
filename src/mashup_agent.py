@@ -543,7 +543,10 @@ def render_mashup_with_overlays(
 ) -> bool:
     """
     Render mashup video with subtitle/overlay burning.
+    Uses temporary relative paths for ASS files to avoid Windows FFmpeg issues with drive letters.
     """
+    import shutil
+    
     total_duration = (creator_end - creator_start) + (screen_end - screen_start)
     creator_duration = creator_end - creator_start
     
@@ -551,89 +554,106 @@ def render_mashup_with_overlays(
         creator_duration = total_duration * creator_max_share
         creator_end = creator_start + creator_duration
     
-    creator_path_str = str(creator_path).replace('\\', '/')
-    screen_path_str = str(screen_path).replace('\\', '/')
-    output_path_str = str(output_path).replace('\\', '/')
+    creator_path_str = str(creator_path)
+    screen_path_str = str(screen_path)
+    output_path_str = str(output_path)
     
-    # Build filter complex with overlays
-    filters = []
-    
-    # Creator clip
-    filters.append(
-        f"[0:v]trim=start={creator_start}:end={creator_end},"
-        f"setpts=PTS-STARTPTS,"
-        f"scale=iw*{punch_zoom_factor}:ih*{punch_zoom_factor}:flags=lanczos,"
-        f"crop=1080:1920:(iw-1080)/2:(ih-1920)/2[creator_zoomed];"
-    )
-    if creator_duration > punch_zoom_sec:
-        filters.append(
-            f"[0:v]trim=start={creator_start + punch_zoom_sec}:end={creator_end},"
-            f"setpts=PTS-STARTPTS,"
-            f"scale=-2:1920:flags=lanczos,"
-            f"crop=1080:1920:(iw-1080)/2:0[creator_normal];"
-            f"[creator_zoomed][creator_normal]concat=n=2:v=1:a=0[creator_final];"
-        )
-    else:
-        filters.append("[creator_zoomed]copy[creator_final];")
-    
-    # Screen recording
-    filters.append(
-        f"[1:v]trim=start={screen_start}:end={screen_end},"
-        f"setpts=PTS-STARTPTS,"
-        f"split[screen_bg][screen_fg];"
-        f"[screen_bg]scale=1080:1920:force_original_aspect_ratio=increase,"
-        f"crop=1080:1920,gblur=sigma=30,eq=brightness=-0.4[bg];"
-        f"[screen_fg]scale=1080:-2:flags=lanczos[fg_scaled];"
-        f"[bg][fg_scaled]overlay=(W-w)/2:(H-h)/2[screen_final];"
-    )
-    
-    # Concat video
-    filters.append(f"[creator_final][screen_final]concat=n=2:v=1:a=0[video_base];")
-    
-    # Audio
-    filters.append(f"[0:a]atrim=start={creator_start}:end={creator_end},asetpts=PTS-STARTPTS[aud1];")
-    filters.append(f"[1:a]atrim=start={screen_start}:end={screen_end},asetpts=PTS-STARTPTS[aud2];")
-    filters.append(f"[aud1][aud2]concat=n=2:v=0:a=1[audio];")
-    
-    # Apply overlays
-    video_label = "[video_base]"
-    overlay_idx = 0
-    
-    if hook_ass_path:
-        hook_path_str = str(hook_ass_path).replace('\\', '/')
-        filters.append(f"{video_label}ass={hook_path_str}[v{overlay_idx+1}];")
-        video_label = f"[v{overlay_idx+1}]"
-        overlay_idx += 1
-    
-    if cta_ass_path:
-        cta_path_str = str(cta_ass_path).replace('\\', '/')
-        filters.append(f"{video_label}ass={cta_path_str}[v{overlay_idx+1}];")
-        video_label = f"[v{overlay_idx+1}]"
-        overlay_idx += 1
-    
-    if speech_ass_path:
-        speech_path_str = str(speech_ass_path).replace('\\', '/')
-        filters.append(f"{video_label}ass={speech_path_str}[v{overlay_idx+1}];")
-        video_label = f"[v{overlay_idx+1}]"
-    
-    filter_complex = ''.join(filters)
-    
-    cmd = [
-        'ffmpeg', '-y',
-        '-i', creator_path_str,
-        '-i', screen_path_str,
-        '-filter_complex', filter_complex,
-        '-map', f'{video_label}',
-        '-map', '[audio]',
-        '-c:v', 'libx264',
-        '-crf', '20',
-        '-c:a', 'aac',
-        '-b:a', '128k',
-        '-movflags', '+faststart',
-        output_path_str
-    ]
+    # Copy ASS files to current working directory to avoid Windows path issues
+    # (FFmpeg on Windows can choke on colons and drive letters in ass= filter)
+    temp_ass_files = []
     
     try:
+        # Prepare filter complex
+        filters = []
+        
+        # Helper to copy ASS and get relative name
+        def get_temp_ass_name(ass_path: Optional[Path]) -> Tuple[Optional[str], Optional[str]]:
+            if not ass_path or not ass_path.exists():
+                return None, None
+            temp_name = f"temp_sub_{os.getpid()}_{ass_path.stem}.ass"
+            temp_path = Path.cwd() / temp_name
+            shutil.copy2(ass_path, temp_path)
+            return temp_name, str(temp_path)
+        
+        hook_temp, hook_abs = get_temp_ass_name(hook_ass_path)
+        cta_temp, cta_abs = get_temp_ass_name(cta_ass_path)
+        speech_temp, speech_abs = get_temp_ass_name(speech_ass_path)
+        
+        # Store for cleanup
+        temp_ass_files = [p for p in [hook_abs, cta_abs, speech_abs] if p]
+        
+        # Creator clip
+        filters.append(
+            f"[0:v]trim=start={creator_start}:end={creator_end},"
+            f"setpts=PTS-STARTPTS,"
+            f"scale=iw*{punch_zoom_factor}:ih*{punch_zoom_factor}:flags=lanczos,"
+            f"crop=1080:1920:(iw-1080)/2:(ih-1920)/2[creator_zoomed];"
+        )
+        if creator_duration > punch_zoom_sec:
+            filters.append(
+                f"[0:v]trim=start={creator_start + punch_zoom_sec}:end={creator_end},"
+                f"setpts=PTS-STARTPTS,"
+                f"scale=-2:1920:flags=lanczos,"
+                f"crop=1080:1920:(iw-1080)/2:0[creator_normal];"
+                f"[creator_zoomed][creator_normal]concat=n=2:v=1:a=0[creator_final];"
+            )
+        else:
+            filters.append("[creator_zoomed]copy[creator_final];")
+        
+        # Screen recording
+        filters.append(
+            f"[1:v]trim=start={screen_start}:end={screen_end},"
+            f"setpts=PTS-STARTPTS,"
+            f"split[screen_bg][screen_fg];"
+            f"[screen_bg]scale=1080:1920:force_original_aspect_ratio=increase,"
+            f"crop=1080:1920,gblur=sigma=30,eq=brightness=-0.4[bg];"
+            f"[screen_fg]scale=1080:-2:flags=lanczos[fg_scaled];"
+            f"[bg][fg_scaled]overlay=(W-w)/2:(H-h)/2[screen_final];"
+        )
+        
+        # Concat video
+        filters.append(f"[creator_final][screen_final]concat=n=2:v=1:a=0[video_base];")
+        
+        # Audio
+        filters.append(f"[0:a]atrim=start={creator_start}:end={creator_end},asetpts=PTS-STARTPTS[aud1];")
+        filters.append(f"[1:a]atrim=start={screen_start}:end={screen_end},asetpts=PTS-STARTPTS[aud2];")
+        filters.append(f"[aud1][aud2]concat=n=2:v=0:a=1[audio];")
+        
+        # Apply overlays using relative temp paths
+        video_label = "[video_base]"
+        overlay_idx = 0
+        
+        if hook_temp:
+            filters.append(f"{video_label}ass={hook_temp}[v{overlay_idx+1}];")
+            video_label = f"[v{overlay_idx+1}]"
+            overlay_idx += 1
+        
+        if cta_temp:
+            filters.append(f"{video_label}ass={cta_temp}[v{overlay_idx+1}];")
+            video_label = f"[v{overlay_idx+1}]"
+            overlay_idx += 1
+        
+        if speech_temp:
+            filters.append(f"{video_label}ass={speech_temp}[v{overlay_idx+1}];")
+            video_label = f"[v{overlay_idx+1}]"
+        
+        filter_complex = ''.join(filters)
+        
+        cmd = [
+            'ffmpeg', '-y',
+            '-i', creator_path_str,
+            '-i', screen_path_str,
+            '-filter_complex', filter_complex,
+            '-map', f'{video_label}',
+            '-map', '[audio]',
+            '-c:v', 'libx264',
+            '-crf', '20',
+            '-c:a', 'aac',
+            '-b:a', '128k',
+            '-movflags', '+faststart',
+            output_path_str
+        ]
+        
         result = subprocess.run(
             cmd,
             capture_output=True,
@@ -654,6 +674,14 @@ def render_mashup_with_overlays(
     except Exception as e:
         print(f"Rendering error: {e}")
         return False
+    finally:
+        # Clean up temp ASS files
+        for temp_path in temp_ass_files:
+            try:
+                if temp_path and Path(temp_path).exists():
+                    Path(temp_path).unlink()
+            except Exception:
+                pass
 
 
 def process_mashup_campaign(

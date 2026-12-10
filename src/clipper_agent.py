@@ -374,50 +374,35 @@ def render_video(
         print(f"Input video not found: {input_path}")
         return False
     
-    # Handle Windows path escaping for ASS filter
-    ass_path_str = str(ass_path).replace('\\', '/')
-    input_path_str = str(input_path).replace('\\', '/')
-    output_path_str = str(output_path).replace('\\', '/')
-    
-    # Build zoom filter for first 2 seconds
-    # Scale to 9:16, then apply zoom on first 2 seconds
-    zoom_filter = f"""if(lt(t,2),scale(iw*1.08:ih*1.08),scale(iw:ih))"""
-    
-    cmd = [
-        'ffmpeg',
-        '-y',  # Overwrite
-        '-i', input_path_str,
-        '-vf', f"{zoom_filter},crop=1080:1920:0:0,ass={ass_path_str}",
-        '-c:v', 'libx264',
-        '-crf', '20',
-        '-c:a', 'aac',
-        '-b:a', '128k',
-        '-movflags', '+faststart',
-        '-vf', 'subtitles=' + ass_path_str.replace('\\', '/'),
-        output_path_str
-    ]
-    
-    # Remove duplicate video filter
-    # Rebuild command properly
-    cmd = [
-        'ffmpeg',
-        '-y',
-        '-i', input_path_str,
-        '-vf', f"[0:v]scale=iw*1.08:ih*1.08[t];[t]crop=1080:1920:0:0,ass={ass_path_str}[v];[v]subtitles={ass_path_str}",
-        '-c:v', 'libx264',
-        '-crf', '20',
-        '-c:a', 'aac',
-        '-b:a', '128k',
-        '-movflags', '+faststart',
-        output_path_str
-    ]
+    # Copy ASS file to current working directory to avoid Windows path issues
+    # (FFmpeg on Windows can choke on colons and drive letters in ass= filter)
+    temp_ass_name = f"temp_sub_{os.getpid()}.ass"
+    temp_ass_path = None
     
     try:
+        # Copy ASS file to temp location
+        import shutil
+        temp_ass_path = Path.cwd() / temp_ass_name
+        shutil.copy2(ass_path, temp_ass_path)
+        
+        # Build ffmpeg command with relative path
+        cmd = [
+            'ffmpeg', '-y',
+            '-i', str(input_path),
+            '-vf', f"[0:v]scale=iw*1.08:ih*1.08[t];[t]crop=1080:1920:0:0,ass={temp_ass_name}[v];[v]subtitles={temp_ass_name}",
+            '-c:v', 'libx264',
+            '-crf', '20',
+            '-c:a', 'aac',
+            '-b:a', '128k',
+            '-movflags', '+faststart',
+            str(output_path)
+        ]
+        
         result = subprocess.run(
             cmd,
             capture_output=True,
             text=True,
-            timeout=120  # 2 minutes
+            timeout=120
         )
         
         if result.returncode == 0 and output_path.exists():
@@ -433,6 +418,13 @@ def render_video(
     except Exception as e:
         print(f"Rendering error: {e}")
         return False
+    finally:
+        # Clean up temp ASS file
+        if temp_ass_path and temp_ass_path.exists():
+            try:
+                temp_ass_path.unlink()
+            except Exception:
+                pass
 
 
 def run_clipper_pipeline(
