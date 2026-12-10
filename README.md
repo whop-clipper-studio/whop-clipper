@@ -8,14 +8,15 @@ This pipeline automates the process of:
 1. **Scouting** - Extracting video transcripts without downloading entire videos
 2. **Hook Detection** - Analyzing transcripts to identify viral clip segments
 3. **Clipping** - Downloading and rendering optimized short clips
-4. **Notification** - Sending finished clips to Telegram
+4. **Mashup** - Combining creator footage with screen recordings for Google-Drive campaigns
+5. **Notification** - Sending finished clips to Telegram
 
 ## Project Structure
 
 ```
 whop-clipper/
 ├── .env.example           # Environment variable template
-├── .gitignore            # Git ignore rules
+├── .gitignore            # Git ignore rules (excludes .env, raw_clips/, ready_to_post/, etc.)
 ├── requirements.txt      # Python dependencies
 ├── README.md             # This file
 ├── campaigns/
@@ -25,6 +26,7 @@ whop-clipper/
 │   ├── scout_agent.py    # Video scouting and transcript fetching
 │   ├── hook_agent.py     # LLM-based clip proposal generation
 │   ├── clipper_agent.py  # yt-dlp and ffmpeg processing
+│   ├── mashup_agent.py   # Google-Drive mashup campaign support
 │   ├── notifier_agent.py # Telegram video delivery
 │   └── run_pipeline.py   # Main CLI runner
 └── .github/workflows/
@@ -87,6 +89,7 @@ whop-clipper/
 ### CLI Commands
 
 ```bash
+# YouTube Clip Mode (default)
 # Dry run - analyze transcript only
 python src/run_pipeline.py --url "https://youtube.com/watch?v=VIDEO_ID" --dry-run
 
@@ -102,49 +105,95 @@ python src/run_pipeline.py --url "https://youtube.com/watch?v=VIDEO_ID" \
 python src/run_pipeline.py --url "https://youtube.com/watch?v=VIDEO_ID" --verbose
 ```
 
+### Mashup Mode (Google-Drive Campaigns)
+
+```bash
+# Dry run - check campaign configuration
+python src/run_pipeline.py --mode mashup --campaign-id hintora_ai --dry-run
+
+# Generate 2 distinct cuts for Instagram and TikTok
+python src/run_pipeline.py --mode mashup --campaign-id hintora_ai --max-clips 2
+
+# MENA Tech Talks campaign
+python src/run_pipeline.py --mode mashup --campaign-id mena_tech_talks --max-clips 2
+```
+
 ### CLI Arguments
 
 | Argument | Required | Default | Description |
 |----------|----------|---------|-------------|
-| `--url` | Yes | - | YouTube video URL to process |
+| `--mode` | No | `clip` | Pipeline mode: `clip` (YouTube) or `mashup` (local files) |
+| `--url` | Yes (clip mode) | - | YouTube video URL to process |
 | `--campaign-id` | No | First active campaign | Campaign to use |
-| `--max-clips` | No | 1 | Maximum clips to generate |
+| `--max-clips` | No | 1 (clip) / 2 (mashup) | Maximum clips/cuts to generate |
 | `--dry-run` | No | False | Analyze only, skip download |
 | `--verbose` | No | False | Enable detailed output |
+| `--no-notify` | No | False | Skip Telegram notification |
 
 ### GitHub Actions Workflow
 
 1. Go to `Actions` tab in your GitHub repository
 2. Select "Clip Pipeline" workflow
 3. Click "Run workflow"
-4. Enter YouTube URL
-5. Optionally specify campaign ID and max clips
-6. Toggle dry-run if needed
+4. Enter YouTube URL (for clip mode) or leave empty (for mashup mode)
+5. Specify campaign ID: `hintora_ai` or `mena_tech_talks`
+6. Set max-clips (1 or 2)
 
 ## Campaign Configuration
 
 Edit `campaigns/campaigns.json` to define your campaigns:
 
+### YouTube Clip Campaign
+
 ```json
-[
-  {
-    "id": "sample_campaign",
-    "name": "Viral Shorts Campaign",
-    "platform": "tiktok_whop",
-    "cpm_usd": 2.5,
-    "max_payout_usd": 150.0,
-    "min_views": 10000,
-    "required_hashtags": ["#viral", "#shorts", "#trending"],
-    "rules": {
-      "min_duration": 20,
-      "max_duration": 45,
-      "vertical_only": true,
-      "first_2sec_climax": true
-    },
-    "source_channels": ["UC_channel_id_here"],
-    "active": true
-  }
-]
+{
+  "id": "sample_campaign",
+  "name": "Viral Shorts Campaign",
+  "platform": "tiktok_whop",
+  "cpm_usd": 2.5,
+  "max_payout_usd": 150.0,
+  "min_views": 10000,
+  "required_hashtags": ["#viral", "#shorts", "#trending"],
+  "rules": {
+    "min_duration": 20,
+    "max_duration": 45,
+    "vertical_only": true,
+    "first_2sec_climax": true
+  },
+  "source_channels": ["UC_channel_id_here"],
+  "active": true
+}
+```
+
+### Hintora.ai Mashup Campaign
+
+```json
+{
+  "id": "hintora_ai",
+  "name": "Hintora.ai Mashup Campaign",
+  "platform": "contentrewards",
+  "cpm_usd": 2.0,
+  "max_payout_usd": 250.0,
+  "min_views": 2000,
+  "required_hashtags": ["#hintora_partner"],
+  "rules": {
+    "min_duration": 20,
+    "max_duration": 26,
+    "vertical_only": true,
+    "creator_max_share": 0.45,
+    "hook_duration_sec": 7,
+    "hook_max_duration_sec": 10,
+    "screen_duration_sec": 12,
+    "screen_max_duration_sec": 16,
+    "cta_question": "Which app would you ask it about first?",
+    "cta_last_sec": 3,
+    "punch_zoom_first_sec": 2,
+    "punch_zoom_factor": 1.08
+  },
+  "creators_dir": "raw_clips/hintora/creators",
+  "screens_dir": "raw_clips/hintora/screens",
+  "active": true
+}
 ```
 
 ## How It Works
@@ -165,7 +214,22 @@ Edit `campaigns/campaigns.json` to define your campaigns:
 - Creates `.ass` subtitles with karaoke-style styling
 - Renders with ffmpeg: 9:16 crop, 1.08x punch zoom, burned subtitles
 
-### 4. Notifier Agent
+### 4. Mashup Agent (NEW)
+For Google-Drive campaigns (Hintora.ai, MENA Tech Talks):
+- Reads creator videos from `raw_clips/<campaign>/creators/`
+- Reads screen recordings from `raw_clips/<campaign>/screens/`
+- Uses `faster-whisper` + energy/speech-start detection to find 7-10s opening hooks
+- Selects 12-16s active screen segments
+- Enforces creator footage <= 42% (Hintora <50% rule compliance)
+- 1080x1920 rendering with:
+  - Creator clip: 9:16 frame with 1.08x punch zoom on first 2s
+  - Screen recording: blurred dark background + centered crisp UI capture
+  - Hook text overlay (0-3s): "Stop reading AI. Start seeing it."
+  - CTA overlay (last 3s): "Which app would you ask it about first?"
+  - Burned word-chunk `.ass` subtitles via `libass`
+- Generates 2 distinct cuts (`_ig.mp4` and `_tt.mp4`) with different segments
+
+### 5. Notifier Agent
 - Sends processed videos to Telegram
 - Includes HTML-formatted caption with campaign details
 - Ready for copy-paste to TikTok/Whop submission
@@ -223,6 +287,10 @@ ffmpeg -version
 ### Download Issues
 - Try adding YouTube cookies via `YT_COOKIES_PATH`
 - Private videos require authentication
+
+### Whisper/PyAV Error
+- The pipeline extracts audio to WAV format before transcribing to avoid PyAV metadata_errors
+- Ensure faster-whisper>=1.2.1 is installed
 
 ## License
 

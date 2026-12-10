@@ -61,11 +61,20 @@
       "min_duration": 20,
       "max_duration": 26,
       "vertical_only": true,
-      "source_channel": "@FoundingMENAShow"
+      "source_channel": "@FoundingMENAShow",
+      "hook_duration_sec": 7,
+      "hook_max_duration_sec": 10,
+      "screen_duration_sec": 12,
+      "screen_max_duration_sec": 16,
+      "creator_max_share": 0.45,
+      "punch_zoom_first_sec": 2,
+      "punch_zoom_factor": 1.08
     },
     "source_channels": [
       "UC_foundingsmenashow_channel_id"
     ],
+    "creators_dir": "raw_clips/mena_tech_talks/creators",
+    "screens_dir": "raw_clips/mena_tech_talks/screens",
     "active": true
   }
 ]
