@@ -91,11 +91,43 @@ def get_video_info(video_path: Path) -> Dict[str, Any]:
         return {'width': 0, 'height': 0, 'duration': 0.0}
 
 
+def extract_wav_from_video(video_path: Path) -> Optional[Path]:
+    """Extract 16kHz mono WAV from video file to bypass PyAV metadata_errors bug."""
+    wav_path = video_path.with_suffix('.wav')
+    try:
+        cmd = [
+            'ffmpeg', '-y',
+            '-i', str(video_path),
+            '-vn', '-ac', '1', '-ar', '16000',
+            str(wav_path)
+        ]
+        result = subprocess.run(cmd, capture_output=True, text=True, timeout=60)
+        if result.returncode == 0 and wav_path.exists():
+            return wav_path
+        return None
+    except Exception as e:
+        print(f"Error extracting WAV from {video_path}: {e}")
+        return None
+
+
 def transcribe_with_faster_whisper(video_path: Path) -> Optional[List[Dict[str, Any]]]:
-    """Generate word-level timestamps using faster-whisper."""
+    """Generate word-level timestamps using faster-whisper.
+    
+    Extracts audio to 16kHz mono WAV first to avoid PyAV metadata_errors bug,
+    then transcribes the WAV file for cleaner operation.
+    """
+    wav_path = None
     try:
         from faster_whisper import WhisperModel
         
+        # Step 1: Extract WAV to bypass PyAV metadata_errors bug on MP4
+        wav_path = extract_wav_from_video(video_path)
+        if not wav_path:
+            audio_source = str(video_path)
+        else:
+            audio_source = str(wav_path)
+        
+        # Step 2: Initialize model and transcribe
         model = WhisperModel(
             'base',
             device='cpu',
@@ -103,7 +135,7 @@ def transcribe_with_faster_whisper(video_path: Path) -> Optional[List[Dict[str, 
         )
         
         segments, info = model.transcribe(
-            str(video_path),
+            audio_source,
             word_timestamps=True,
             vad_filter=True,
             vad_parameters={'min_silence_duration_ms': 500}
@@ -123,6 +155,13 @@ def transcribe_with_faster_whisper(video_path: Path) -> Optional[List[Dict[str, 
     except Exception as e:
         print(f"Whisper transcription error: {e}")
         return None
+    finally:
+        # Clean up temporary WAV file
+        if wav_path and wav_path.exists():
+            try:
+                wav_path.unlink()
+            except Exception:
+                pass
 
 
 def find_best_hook_segment(

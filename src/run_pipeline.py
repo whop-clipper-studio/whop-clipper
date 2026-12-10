@@ -255,13 +255,10 @@ def run_mashup_pipeline(campaign_id: str, max_clips: int, dry_run: bool, verbose
         print(f"Error: {results['error']}")
         return 1
     
-    if dry_run:
-        print("\n[DRY RUN] Would generate the following cuts:")
-        for cut in results.get('cuts', []):
-            print(f"  Cut {cut['cut_index'] + 1}: {cut.get('total_duration', 0):.1f}s, creator share {cut.get('creator_share', 0)*100:.1f}%")
-        return 0
+    # Note: dry_run summary is printed inside run_mashup(), so we delegate it
+    # to avoid duplicate output
     
-    if results.get('cuts_generated', 0) == 0:
+    if results.get('cuts_generated', 0) == 0 and not dry_run:
         print("No cuts generated")
         return 1
     
