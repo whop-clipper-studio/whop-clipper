@@ -8,20 +8,30 @@ if "config" not in sys.modules:
 else:
     from src.config import get_api_keys
 
+GEMINI_MODELS = (
+    "gemini-3.8-flash",
+    "gemini-3.5-flash-lite",
+    "gemini-3.6-flash",
+    "gemini-4-hydrogen",
+)
+
 def _call_llm(prompt: str) -> Optional[str]:
     keys = get_api_keys()
-    if keys.get("gemini_api_key"):
-        try:
-            r = requests.post(
-                f"https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key={keys['gemini_api_key']}",
-                json={"contents": [{"parts": [{"text": prompt}]}], "generationConfig": {"temperature": 0.4, "responseMimeType": "application/json"}},
-                timeout=90,
-            )
-            if r.status_code == 200:
-                return r.json()["candidates"][0]["content"]["parts"][0]["text"]
-            print(f"Gemini status {r.status_code}: {r.text[:250]}")
-        except Exception as e:
-            print(f"Gemini error: {e}")
+    gkey = keys.get("gemini_api_key")
+    if gkey:
+        for model in GEMINI_MODELS:
+            try:
+                r = requests.post(
+                    f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={gkey}",
+                    json={"contents": [{"parts": [{"text": prompt}]}], "generationConfig": {"temperature": 0.4, "responseMimeType": "application/json"}},
+                    timeout=90,
+                )
+                if r.status_code == 200:
+                    print(f"LLM active: {model}")
+                    return r.json()["candidates"][0]["content"]["parts"][0]["text"]
+                print(f"{model} status {r.status_code}")
+            except Exception as e:
+                print(f"{model} error: {e}")
     if keys.get("groq_api_key"):
         try:
             r = requests.post(
@@ -31,6 +41,7 @@ def _call_llm(prompt: str) -> Optional[str]:
                 timeout=60,
             )
             if r.status_code == 200:
+                print("LLM active: groq llama-3.3-70b-versatile")
                 return r.json()["choices"][0]["message"]["content"]
         except Exception as e:
             print(f"Groq error: {e}")
@@ -53,9 +64,7 @@ def _parse_json_array(raw: Optional[str]) -> List[Dict[str, Any]]:
     return []
 
 def analyze_youtube_url_with_gemini(video_url: str, campaign: Dict[str, Any], target_cands: int = 5) -> List[Dict[str, Any]]:
-    """Fallback when YouTube blocks transcript scraping on cloud IPs: Gemini natively reads YouTube URLs."""
-    keys = get_api_keys()
-    gemini_key = keys.get("gemini_api_key")
+    gemini_key = get_api_keys().get("gemini_api_key")
     if not gemini_key:
         print("GEMINI_API_KEY missing for direct YouTube URL analysis")
         return []
@@ -84,28 +93,24 @@ STRICT HOOK-FIRST RULE:
   }}
 ]"""
 
-    try:
-        r = requests.post(
-            f"https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key={gemini_key}",
-            json={
-                "contents": [{
-                    "parts": [
-                        {"fileData": {"fileUri": video_url}},
-                        {"text": prompt},
-                    ]
-                }],
-                "generationConfig": {"temperature": 0.4, "responseMimeType": "application/json"},
-            },
-            timeout=180,
-        )
-        if r.status_code != 200:
-            print(f"Gemini direct YouTube error {r.status_code}: {r.text[:300]}")
-            return []
-        raw = r.json()["candidates"][0]["content"]["parts"][0]["text"]
-        return _parse_json_array(raw)
-    except Exception as e:
-        print(f"Gemini direct YouTube exception: {e}")
-        return []
+    for model in GEMINI_MODELS:
+        try:
+            r = requests.post(
+                f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={gemini_key}",
+                json={
+                    "contents": [{"parts": [{"fileData": {"fileUri": video_url}}, {"text": prompt}]}],
+                    "generationConfig": {"temperature": 0.4, "responseMimeType": "application/json"},
+                },
+                timeout=240,
+            )
+            if r.status_code == 200:
+                print(f"Direct YouTube analysis succeeded with: {model}")
+                raw = r.json()["candidates"][0]["content"]["parts"][0]["text"]
+                return _parse_json_array(raw)
+            print(f"Direct YT {model} -> {r.status_code}: {r.text[:220]}")
+        except Exception as e:
+            print(f"Direct YT {model} exception: {e}")
+    return []
 
 def generate_hook_agent_output(
     transcript: Optional[str],
@@ -118,7 +123,7 @@ def generate_hook_agent_output(
     min_d = int(rules.get("min_duration", 20))
     max_d = int(rules.get("max_duration", 45))
     segs = transcript_with_timestamps or []
-    vid_dur = max((s["start"] + s.get("duration", 0) for s in segs), default=3600.0)
+    vid_dur = max((s["start"] + s.get("duration", 0) for s in segs), default=7200.0)
 
     if transcript and segs:
         target_cands = 4 if vid_dur < 360 else (6 if vid_dur < 1200 else 9)

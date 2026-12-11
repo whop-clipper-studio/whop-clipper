@@ -182,7 +182,7 @@ def score_candidates_virality(candidates: List[Dict[str, Any]], campaign: Dict[s
     llm = {}
     if gemini_key:
         try:
-            r = requests.post(f"https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key={gemini_key}", json={"contents": [{"parts": [{"text": prompt}]}], "generationConfig": {"responseMimeType": "application/json", "temperature": 0.2}}, timeout=45)
+            r = requests.post(f"https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent?key={gemini_key}", json={"contents": [{"parts": [{"text": prompt}]}], "generationConfig": {"responseMimeType": "application/json", "temperature": 0.2}}, timeout=45)
             if r.status_code == 200:
                 for it in json.loads(r.json()["candidates"][0]["content"]["parts"][0]["text"]): llm[int(it["idx"])] = it
         except Exception: pass
@@ -355,3 +355,4 @@ def run_mashup_pipeline(campaign_id: str, max_cuts: int = 2, dry_run: bool = Fal
         send_mashup_to_telegram(res, camp)
     print(f"=== Done: {res.get('cuts_generated', 0)} cuts ===")
     return res
+
