@@ -1,273 +1,114 @@
-"""
-Scout Agent - Identifies and fetches potential video content.
-Extracts YouTube video IDs, fetches latest videos from RSS feeds, and gets transcripts.
-"""
-
-import re
-import requests
+import re, html, requests
 from typing import Optional, List, Dict, Any
-from urllib.parse import urlparse, parse_qs
-from pathlib import Path
-
-from youtube_transcript_api import YouTubeTranscriptApi, TranscriptsDisabled, NoTranscriptFound
-
+from youtube_transcript_api import YouTubeTranscriptApi
 
 def extract_video_id(url: str) -> Optional[str]:
-    """Extract YouTube video ID from various URL formats.
-    
-    Supports:
-    - Standard YouTube URLs: https://www.youtube.com/watch?v=VIDEO_ID
-    - You.be short URLs: https://youtu.be/VIDEO_ID
-    - YouTube Shorts: https://www.youtube.com/shorts/VIDEO_ID
-    - Embedded URLs: https://www.youtube.com/embed/VIDEO_ID
-    
-    Args:
-        url: YouTube video URL
-        
-    Returns:
-        Video ID string or None if not found
-    """
-    # Pattern for standard YouTube URLs
-    patterns = [
-        r'(?:youtube\.com\/watch\?v=|youtube\.com\/embed\/|youtube\.com\/v\/|youtu\.be\/)([a-zA-Z0-9_-]{11})',
-        r'(?:youtube\.com\/shorts\/)([a-zA-Z0-9_-]{11})',
-    ]
-    
-    for pattern in patterns:
-        match = re.search(pattern, url)
-        if match:
-            return match.group(1)
-    
+    for pat in (
+        r"(?:youtube\.com\/watch\?v=|youtube\.com\/embed\/|youtube\.com\/v\/|youtu\.be\/)([a-zA-Z0-9_-]{11})",
+        r"(?:youtube\.com\/shorts\/)([a-zA-Z0-9_-]{11})",
+    ):
+        m = re.search(pat, url or "")
+        if m:
+            return m.group(1)
     return None
 
-
-def extract_channel_id(url: str) -> Optional[str]:
-    """Extract YouTube channel ID from various URL formats.
-    
-    Supports:
-    - Channel URL: https://www.youtube.com/channel/UC...
-    - Custom URL: https://www.youtube.com/@username
-    - User URL: https://www.youtube.com/user/username
-    
-    Args:
-        url: YouTube channel URL
-        
-    Returns:
-        Channel ID string or custom username
-    """
-    patterns = [
-        r'youtube\.com\/channel\/([a-zA-Z0-9_-]{24})',
-        r'youtube\.com\/@([a-zA-Z0-9_-]+)',
-        r'youtube\.com\/user\/([a-zA-Z0-9_-]+)',
-    ]
-    
-    for pattern in patterns:
-        match = re.search(pattern, url)
-        if match:
-            return match.group(1)
-    
+def resolve_channel_id(channel_input: str) -> Optional[str]:
+    s = (channel_input or "").strip()
+    if re.fullmatch(r"UC[a-zA-Z0-9_-]{22}", s):
+        return s
+    m = re.search(r"(UC[a-zA-Z0-9_-]{22})", s)
+    if m:
+        return m.group(1)
+    handle = s if s.startswith("@") else None
+    if not handle:
+        hm = re.search(r"youtube\.com\/(@[a-zA-Z0-9_.-]+)", s)
+        if hm:
+            handle = hm.group(1)
+    if handle:
+        try:
+            r = requests.get(f"https://www.youtube.com/{handle}", headers={"User-Agent": "Mozilla/5.0"}, timeout=20)
+            for pat in (r'"externalId":"(UC[a-zA-Z0-9_-]{22})"', r'channel_id=(UC[a-zA-Z0-9_-]{22})'):
+                cm = re.search(pat, r.text)
+                if cm:
+                    return cm.group(1)
+        except Exception as e:
+            print(f"Handle resolve error ({handle}): {e}")
     return None
 
-
-def fetch_channel_rss_feed(channel_id: str, limit: int = 10) -> List[Dict[str, Any]]:
-    """Fetch latest video URLs from a YouTube channel RSS feed.
-    
-    Uses the YouTube RSS feed endpoint which doesn't require API quota.
-    
-    Args:
-        channel_id: YouTube channel ID
-        limit: Maximum number of videos to return
-        
-    Returns:
-        List of dictionaries containing video_id and title
-    """
-    rss_url = f"https://www.youtube.com/feeds/videos.xml?channel_id={channel_id}"
-    
-    try:
-        response = requests.get(rss_url, timeout=30)
-        response.raise_for_status()
-    except requests.RequestException as e:
-        print(f"Error fetching RSS feed: {e}")
+def fetch_channel_rss_feed(channel_input: str, limit: int = 8) -> List[Dict[str, Any]]:
+    cid = resolve_channel_id(channel_input)
+    if not cid:
+        print(f"Could not resolve UC channel ID for: {channel_input}")
         return []
-    
-    # Simple XML parsing for video entries
-    # Entry format: <entry><id>yt:video:VIDEO_ID</id><title>VIDEO_TITLE</title>...</entry>
+    try:
+        r = requests.get(f"https://www.youtube.com/feeds/videos.xml?channel_id={cid}", timeout=25)
+        r.raise_for_status()
+    except Exception as e:
+        print(f"RSS fetch error ({cid}): {e}")
+        return []
     entries = []
-    content = response.text
-    
-    # Extract video entries
-    entry_pattern = r'<entry>(.*?)</entry>'
-    for entry_match in re.finditer(entry_pattern, content, re.DOTALL):
-        entry = entry_match.group(1)
-        
-        # Extract video ID
-        id_match = re.search(r'<id>yt:video:([a-zA-Z0-9_-]{11})</id>', entry)
-        if not id_match:
+    for em in re.finditer(r"<entry>(.*?)</entry>", r.text, re.DOTALL):
+        block = em.group(1)
+        vid_m = re.search(r"<yt:videoId>([a-zA-Z0-9_-]{11})</yt:videoId>", block)
+        if not vid_m:
             continue
-        video_id = id_match.group(1)
-        
-        # Extract title
-        title_match = re.search(r'<title>([^<]*)</title>', entry)
-        title = title_match.group(1) if title_match else "Untitled"
-        
-        # Extract published date
-        pub_match = re.search(r'<published>([^<]*)</published>', entry)
-        published = pub_match.group(1) if pub_match else None
-        
+        t_m = re.search(r"<title>(.*?)</title>", block, re.DOTALL)
+        p_m = re.search(r"<published>(.*?)</published>", block)
+        vid = vid_m.group(1)
         entries.append({
-            'video_id': video_id,
-            'title': title,
-            'published': published,
-            'url': f"https://www.youtube.com/watch?v={video_id}"
+            "video_id": vid,
+            "title": html.unescape(t_m.group(1).strip()) if t_m else f"Video {vid}",
+            "published": p_m.group(1).strip() if p_m else "",
+            "url": f"https://www.youtube.com/watch?v={vid}",
         })
-    
     return entries[:limit]
 
-
-def fetch_transcript(video_id: str) -> Optional[str]:
-    """Fetch transcript for a YouTube video.
-    
-    Uses youtube-transcript-api which fetches transcripts without downloading video.
-    This is the Transcript-First strategy.
-    
-    Args:
-        video_id: YouTube video ID
-        
-    Returns:
-        Transcript text or None if not available
-    """
+def fetch_video_title(video_id: str) -> str:
     try:
-        transcript_list = YouTubeTranscriptApi.list_transcripts(video_id)
-        
-        # Try to get the transcript
-        try:
-            transcript = transcript_list.find_transcript(['en', 'en-US', 'auto', 'fr', 'es', 'de'])
-        except Exception:
-            # Try auto-translate if no English transcript
-            try:
-                transcript = transcript_list.transcript
-            except Exception:
-                transcript = transcript_list.find_transcript([], languages=['en'])
-        
-        # Get the actual transcript text
-        transcript_data = transcript.fetch()
-        
-        # Combine all segments into a single text
-        text_parts = []
-        for segment in transcript_data:
-            text_parts.append(segment['text'])
-        
-        return '\n'.join(text_parts)
-        
-    except TranscriptsDisabled:
-        print(f"Transcripts disabled for video {video_id}")
-        return None
-    except NoTranscriptFound:
-        print(f"No transcript found for video {video_id}")
-        return None
-    except Exception as e:
-        print(f"Error fetching transcript for {video_id}: {e}")
-        return None
-
+        r = requests.get(f"https://www.youtube.com/oembed?url=https://www.youtube.com/watch?v={video_id}&format=json", timeout=10)
+        if r.status_code == 200:
+            return r.json().get("title", f"Video {video_id}")
+    except Exception:
+        pass
+    return f"Video {video_id}"
 
 def fetch_transcript_with_timestamps(video_id: str) -> Optional[List[Dict[str, Any]]]:
-    """Fetch transcript with timestamps for a YouTube video.
-    
-    Args:
-        video_id: YouTube video ID
-        
-    Returns:
-        List of segments with 'text', 'start', and 'duration' keys
-    """
     try:
-        transcript_list = YouTubeTranscriptApi.list_transcripts(video_id)
-        
-        # Try to get the transcript
-        try:
-            transcript = transcript_list.find_transcript(['en', 'en-US', 'auto', 'fr', 'es', 'de'])
-        except Exception:
-            # Try auto-translate if no English transcript
+        ytt = YouTubeTranscriptApi()
+        t_list = ytt.list(video_id)
+        tr = None
+        for langs in (["en", "en-US"], ["fr"], ["es", "de"]):
             try:
-                transcript = transcript_list.transcript
+                tr = t_list.find_transcript(langs)
+                break
             except Exception:
-                transcript = transcript_list.find_transcript([], languages=['en'])
-        
-        return transcript.fetch()
-        
-    except TranscriptsDisabled:
-        print(f"Transcripts disabled for video {video_id}")
-        return None
-    except NoTranscriptFound:
-        print(f"No transcript found for video {video_id}")
-        return None
+                continue
+        if tr is None:
+            tr = next(iter(t_list))
+        fetched = tr.fetch()
+        out = []
+        for seg in fetched:
+            txt = seg.get("text", "") if isinstance(seg, dict) else getattr(seg, "text", "")
+            st = seg.get("start", 0.0) if isinstance(seg, dict) else getattr(seg, "start", 0.0)
+            dur = seg.get("duration", 0.0) if isinstance(seg, dict) else getattr(seg, "duration", 0.0)
+            out.append({"text": str(txt).replace("\n", " ").strip(), "start": float(st), "duration": float(dur)})
+        return out
     except Exception as e:
-        print(f"Error fetching transcript for {video_id}: {e}")
+        print(f"Transcript fetch error ({video_id}): {e}")
         return None
-
 
 def scout_video(url: str) -> Dict[str, Any]:
-    """Full scouting process for a single video URL.
-    
-    Args:
-        url: YouTube video URL
-        
-    Returns:
-        Dictionary with video info and transcript
-    """
-    video_id = extract_video_id(url)
-    if not video_id:
-        return {'error': 'Could not extract video ID from URL', 'url': url}
-    
-    transcript = fetch_transcript(video_id)
-    transcript_with_timestamps = fetch_transcript_with_timestamps(video_id)
-    
+    vid = extract_video_id(url)
+    if not vid:
+        return {"error": f"Invalid YouTube URL: {url}", "url": url}
+    segs = fetch_transcript_with_timestamps(vid)
+    if not segs:
+        return {"error": f"No transcript available for {vid}", "video_id": vid, "url": url}
+    lines = [f"[{s['start']:.1f}s] {s['text']}" for s in segs]
     return {
-        'video_id': video_id,
-        'url': url,
-        'title': f"Video {video_id}",  # Title would need additional API call
-        'transcript': transcript,
-        'transcript_with_timestamps': transcript_with_timestamps
+        "video_id": vid,
+        "url": url,
+        "title": fetch_video_title(vid),
+        "transcript": "\n".join(lines),
+        "transcript_with_timestamps": segs,
     }
-
-
-def scout_channel_videos(channel_url: str, limit: int = 10) -> Dict[str, Any]:
-    """Scout latest videos from a channel.
-    
-    Args:
-        channel_url: YouTube channel URL
-        limit: Maximum number of videos to check
-        
-    Returns:
-        Dictionary with videos and their info
-    """
-    channel_id = extract_channel_id(channel_url)
-    if not channel_id:
-        return {'error': 'Could not extract channel ID from URL', 'url': channel_url}
-    
-    videos = fetch_channel_rss_feed(channel_id, limit)
-    
-    results = {
-        'channel_id': channel_id,
-        'video_count': len(videos),
-        'videos': []
-    }
-    
-    for video in videos:
-        transcript = fetch_transcript(video['video_id'])
-        video['transcript'] = transcript
-        video['transcript_available'] = transcript is not None
-        results['videos'].append(video)
-    
-    return results
-
-
-if __name__ == "__main__":
-    # Test the scout agent
-    import sys
-    
-    if len(sys.argv) > 1:
-        url = sys.argv[1]
-        print(f"Scouting: {url}")
-        result = scout_video(url)
-        print(f"Video ID: {result.get('video_id')}")
-        print(f"Transcript length: {len(result.get('transcript', '')) if result.get('transcript') else 0}")

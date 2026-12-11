@@ -3,76 +3,93 @@ name: Clip Pipeline
 on:
   workflow_dispatch:
     inputs:
-      video_url:
-        description: 'YouTube video URL to process'
+      mode:
+        description: 'Mode (clip or auto-scout)'
         required: true
+        type: choice
+        options:
+          - clip
+          - auto-scout
+        default: clip
+      video_url:
+        description: 'YouTube video URL (required if mode=clip)'
+        required: false
         type: string
+        default: ''
       campaign_id:
-        description: 'Campaign ID to use'
+        description: 'Campaign ID (e.g. sample_campaign or mena_tech_talks)'
         required: false
         type: string
         default: 'sample_campaign'
       max_clips:
-        description: 'Maximum number of clips to generate'
+        description: 'Max top ranked clips to render'
         required: false
         type: number
-        default: 1
+        default: 2
       dry_run:
-        description: 'Dry run (analyze only, no download)'
+        description: 'Dry run (no download or render)'
         required: false
         type: boolean
         default: false
-
-env:
-  PYTHON_VERSION: '3.11'
+  schedule:
+    - cron: '0 18 * * *'
 
 jobs:
   build:
     runs-on: ubuntu-latest
-    
     steps:
       - name: Checkout code
         uses: actions/checkout@v4
-      
-      - name: Set up Python ${{ env.PYTHON_VERSION }}
+
+      - name: Set up Python 3.11
         uses: actions/setup-python@v5
         with:
-          python-version: ${{ env.PYTHON_VERSION }}
+          python-version: '3.11'
           cache: 'pip'
-      
+
       - name: Install ffmpeg
         run: |
           sudo apt-get update
           sudo apt-get install -y ffmpeg
-          
+
       - name: Install dependencies
         run: |
           python -m pip install --upgrade pip
           pip install -r requirements.txt
-      
+
       - name: Prepare cookies (if provided)
-        if: secrets.YT_COOKIES_B64 != ''
+        env:
+          YT_COOKIES_B64: ${{ secrets.YT_COOKIES_B64 }}
         run: |
-          echo "${{ secrets.YT_COOKIES_B64 }}" | base64 -d > /tmp/cookies.txt
-          echo "YT_COOKIES_PATH=/tmp/cookies.txt" >> $GITHUB_ENV
-      
+          if [ -n "$YT_COOKIES_B64" ]; then
+            echo "$YT_COOKIES_B64" | base64 -d > /tmp/cookies.txt
+            echo "YT_COOKIES_PATH=/tmp/cookies.txt" >> $GITHUB_ENV
+          fi
+
       - name: Run clipping pipeline
+        id: run-pipeline
         env:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
           OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
-          YT_COOKIES_PATH: ${{ env.YT_COOKIES_PATH }}
         run: |
-          python src/run_pipeline.py \
-            --url "${{ github.event.inputs.video_url }}" \
-            --campaign-id "${{ github.event.inputs.campaign_id }}" \
-            --max-clips ${{ github.event.inputs.max_clips }} \
-            --dry-run ${{ github.event.inputs.dry_run }}
-      
+          MODE="${{ github.event.inputs.mode }}"
+          if [ -z "$MODE" ]; then MODE="auto-scout"; fi
+          DRY_FLAG=""
+          if [ "${{ github.event.inputs.dry_run }}" = "true" ]; then DRY_FLAG="--dry-run"; fi
+          URL_ARG=""
+          if [ -n "${{ github.event.inputs.video_url }}" ]; then URL_ARG="--url ${{ github.event.inputs.video_url }}"; fi
+          CAMP_ID="${{ github.event.inputs.campaign_id }}"
+          CAMP_ARG=""
+          if [ -n "$CAMP_ID" ]; then CAMP_ARG="--campaign-id $CAMP_ID"; fi
+          MAX_C="${{ github.event.inputs.max_clips }}"
+          if [ -z "$MAX_C" ]; then MAX_C="2"; fi
+          python src/run_pipeline.py --mode "$MODE" $URL_ARG $CAMP_ARG --max-clips "$MAX_C" $DRY_FLAG
+
       - name: Upload video artifacts
-        if: always() && (steps.run-pipeline.outcome == 'success' || steps.run-pipeline.outcome == 'failure')
+        if: always()
         uses: actions/upload-artifact@v4
         with:
           name: clipped-videos
