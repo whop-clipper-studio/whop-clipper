@@ -7,7 +7,7 @@ _root = Path(__file__).parent.parent
 if str(_root) not in sys.path:
     sys.path.insert(0, str(_root))
 
-from config import get_campaign_by_id, get_active_campaigns, get_api_keys, PROCESSED_FILE
+from config import get_campaign_by_id, get_active_campaigns, PROCESSED_FILE
 from scout_agent import extract_video_id, scout_video, fetch_channel_rss_feed
 from hook_agent import generate_hook_agent_output
 from clipper_agent import run_clipper_pipeline
@@ -34,10 +34,12 @@ def run_clip_pipeline(url: str, campaign_id: Optional[str], max_clips: int, dry_
         return 1
     print(f"=== YouTube Clip Pipeline | {camp.get('name')} | {vid} ===")
     scout = scout_video(url)
-    if scout.get("error"):
-        print(f"Scouting error: {scout['error']}")
-        return 1
-    hooks = generate_hook_agent_output(scout["transcript"], scout["transcript_with_timestamps"], camp, max_clips)
+    transcript = scout.get("transcript")
+    ts_segs = scout.get("transcript_with_timestamps")
+    if not transcript:
+        print(f"Notice: {scout.get('error', 'Transcript unavailable')} -> using Gemini Direct YouTube URL fallback")
+
+    hooks = generate_hook_agent_output(transcript, ts_segs, camp, max_clips, video_url=url)
     if not hooks.get("clips"):
         print("No qualified clips generated")
         return 1

@@ -1,4 +1,4 @@
-import re, sys, json, requests
+import os, re, sys, json, requests
 from pathlib import Path
 from typing import Optional, Dict, Any, List
 
@@ -15,10 +15,11 @@ def _call_llm(prompt: str) -> Optional[str]:
             r = requests.post(
                 f"https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key={keys['gemini_api_key']}",
                 json={"contents": [{"parts": [{"text": prompt}]}], "generationConfig": {"temperature": 0.4, "responseMimeType": "application/json"}},
-                timeout=60,
+                timeout=90,
             )
             if r.status_code == 200:
                 return r.json()["candidates"][0]["content"]["parts"][0]["text"]
+            print(f"Gemini status {r.status_code}: {r.text[:250]}")
         except Exception as e:
             print(f"Gemini error: {e}")
     if keys.get("groq_api_key"):
@@ -33,18 +34,6 @@ def _call_llm(prompt: str) -> Optional[str]:
                 return r.json()["choices"][0]["message"]["content"]
         except Exception as e:
             print(f"Groq error: {e}")
-    if keys.get("openrouter_api_key"):
-        try:
-            r = requests.post(
-                "https://openrouter.ai/api/v1/chat/completions",
-                headers={"Authorization": f"Bearer {keys['openrouter_api_key']}", "Content-Type": "application/json"},
-                json={"model": "google/gemini-2.5-flash", "messages": [{"role": "user", "content": prompt}], "temperature": 0.4},
-                timeout=90,
-            )
-            if r.status_code == 200:
-                return r.json()["choices"][0]["message"]["content"]
-        except Exception as e:
-            print(f"OpenRouter error: {e}")
     return None
 
 def _parse_json_array(raw: Optional[str]) -> List[Dict[str, Any]]:
@@ -63,47 +52,91 @@ def _parse_json_array(raw: Optional[str]) -> List[Dict[str, Any]]:
                 pass
     return []
 
+def analyze_youtube_url_with_gemini(video_url: str, campaign: Dict[str, Any], target_cands: int = 5) -> List[Dict[str, Any]]:
+    """Fallback when YouTube blocks transcript scraping on cloud IPs: Gemini natively reads YouTube URLs."""
+    keys = get_api_keys()
+    gemini_key = keys.get("gemini_api_key")
+    if not gemini_key:
+        print("GEMINI_API_KEY missing for direct YouTube URL analysis")
+        return []
+    rules = campaign.get("rules", {})
+    min_d = int(rules.get("min_duration", 20))
+    max_d = int(rules.get("max_duration", 45))
+
+    prompt = f"""Watch and listen to this YouTube video for campaign '{campaign.get('name')}'.
+Extract {target_cands} standalone viral short-form candidates (each {min_d}-{max_d}s) and score EACH 0-100 on virality.
+
+STRICT HOOK-FIRST RULE:
+- NEVER start on slow intros/greetings.
+- Start directly at the shocking/insightful peak OR identify climax_hook_sec inside the clip so we prepend its 2-second climax hook at 0:00.
+- Use accurate seconds (start_sec, end_sec, climax_hook_sec).
+- Return ONLY a JSON array sorted highest virality_score first:
+[
+  {{
+    "title": "...",
+    "start_sec": 120.0,
+    "end_sec": 150.0,
+    "climax_hook_sec": 120.0,
+    "virality_score": 90,
+    "caption": "Engaging caption",
+    "hashtags": ["#shorts"],
+    "why_viral": "..."
+  }}
+]"""
+
+    try:
+        r = requests.post(
+            f"https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key={gemini_key}",
+            json={
+                "contents": [{
+                    "parts": [
+                        {"fileData": {"fileUri": video_url}},
+                        {"text": prompt},
+                    ]
+                }],
+                "generationConfig": {"temperature": 0.4, "responseMimeType": "application/json"},
+            },
+            timeout=180,
+        )
+        if r.status_code != 200:
+            print(f"Gemini direct YouTube error {r.status_code}: {r.text[:300]}")
+            return []
+        raw = r.json()["candidates"][0]["content"]["parts"][0]["text"]
+        return _parse_json_array(raw)
+    except Exception as e:
+        print(f"Gemini direct YouTube exception: {e}")
+        return []
+
 def generate_hook_agent_output(
-    transcript: str,
+    transcript: Optional[str],
     transcript_with_timestamps: Optional[List[Dict[str, Any]]],
     campaign: Dict[str, Any],
     max_clips: int = 2,
+    video_url: Optional[str] = None,
 ) -> Dict[str, Any]:
     rules = campaign.get("rules", {})
     min_d = int(rules.get("min_duration", 20))
     max_d = int(rules.get("max_duration", 45))
     segs = transcript_with_timestamps or []
-    vid_dur = max((s["start"] + s.get("duration", 0) for s in segs), default=300.0)
+    vid_dur = max((s["start"] + s.get("duration", 0) for s in segs), default=3600.0)
 
-    # Dynamic 3-9 candidate target based on source video length
-    target_cands = 4 if vid_dur < 360 else (6 if vid_dur < 1200 else 9)
-
-    prompt = f"""Analyze this timestamped YouTube transcript (duration {vid_dur:.0f}s) for campaign '{campaign.get('name')}'.
+    if transcript and segs:
+        target_cands = 4 if vid_dur < 360 else (6 if vid_dur < 1200 else 9)
+        prompt = f"""Analyze this timestamped YouTube transcript (duration {vid_dur:.0f}s) for campaign '{campaign.get('name')}'.
 Extract {target_cands} standalone viral candidate clips (each {min_d}-{max_d}s) and score EACH 0-100 on virality.
+STRICT HOOK-FIRST RULE: NEVER start on slow intros/greetings. Start on peak statement or identify climax_hook_sec.
+Return ONLY a JSON array sorted highest virality_score first:
+[{{"title":"...","start_sec":120.5,"end_sec":152.0,"climax_hook_sec":120.5,"virality_score":91,"caption":"...","hashtags":["#shorts"],"why_viral":"..."}}]
 
-STRICT HOOK-FIRST RULE:
-- NEVER start on slow greetings or setup ("Hey guys", "Welcome").
-- Either start directly on the climax statement (climax_hook_sec == start_sec) OR identify climax_hook_sec later inside the clip so we prepend its 2-second peak hook at 0:00.
-- Score each candidate 0-100 across: hook_strength, retention_pacing, comment_bait, standalone_clarity, campaign_compliance.
-- Drop any weak segment; return ONLY a JSON array sorted highest virality_score first:
-[
-  {{
-    "title": "...",
-    "start_sec": 120.5,
-    "end_sec": 152.0,
-    "climax_hook_sec": 120.5,
-    "virality_score": 91,
-    "caption": "Short engaging caption",
-    "hashtags": ["#shorts"],
-    "why_viral": "..."
-  }}
-]
-
-Transcript (truncated to fit):
+Transcript:
 {transcript[:24000]}"""
+        parsed = _parse_json_array(_call_llm(prompt))
+    elif video_url:
+        print("Transcript blocked/unavailable -> switching to Gemini Direct YouTube URL analysis...")
+        parsed = analyze_youtube_url_with_gemini(video_url, campaign, target_cands=5)
+    else:
+        parsed = []
 
-    raw = _call_llm(prompt)
-    parsed = _parse_json_array(raw)
     valid = []
     for c in parsed:
         st = max(0.0, float(c.get("start_sec", 0)))
@@ -122,7 +155,6 @@ Transcript (truncated to fit):
         })
 
     valid.sort(key=lambda x: x["virality_score"], reverse=True)
-    # Filter weak candidates below 70 unless none exceed 70
     filtered = [v for v in valid if v["virality_score"] >= 70] or valid
     print(f"\n--- YouTube Virality Ranking ({len(filtered)} qualified / {len(valid)} proposed) ---")
     for i, v in enumerate(filtered):
