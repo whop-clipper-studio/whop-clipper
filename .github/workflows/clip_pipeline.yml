@@ -1,10 +1,10 @@
-name: Clip Pipeline
+name: Clip Pipeline (Hybrid YouTube)
 
 on:
   workflow_dispatch:
     inputs:
       mode:
-        description: 'Mode'
+        description: 'Mode (auto-scout or clip)'
         required: true
         type: choice
         options:
@@ -12,7 +12,7 @@ on:
           - clip
         default: auto-scout
       video_url:
-        description: 'YouTube video URL (required if mode=clip)'
+        description: 'YouTube video URL (only if mode=clip)'
         required: false
         type: string
         default: ''
@@ -27,7 +27,7 @@ on:
         type: number
         default: 1
       dry_run:
-        description: 'Dry run (no download or render)'
+        description: 'Dry run (cloud analysis only)'
         required: false
         type: boolean
         default: false
@@ -41,21 +41,16 @@ jobs:
     outputs:
       should_render: ${{ steps.plan.outputs.should_render }}
     steps:
-      - name: Checkout code
-        uses: actions/checkout@v4
-
-      - name: Set up Python
-        uses: actions/setup-python@v5
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
         with:
           python-version: '3.11'
           cache: 'pip'
-
-      - name: Install dependencies
+      - name: Install scout dependencies
         run: |
           python -m pip install --upgrade pip
           pip install requests youtube-transcript-api python-dotenv
-
-      - name: Export clip plan
+      - name: Run cloud Scout & export clip_plan.json
         id: plan
         env:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
@@ -63,58 +58,58 @@ jobs:
           OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
         run: |
           MODE="${{ github.event.inputs.mode }}"
-          URL="${{ github.event.inputs.video_url }}"
+          if [ -z "$MODE" ]; then MODE="auto-scout"; fi
+          URL_ARG=""
+          if [ -n "${{ github.event.inputs.video_url }}" ]; then URL_ARG="--url ${{ github.event.inputs.video_url }}"; fi
           CAMP="${{ github.event.inputs.campaign_id }}"
-          MAX="${{ github.event.inputs.max_clips }}"
-          
-          if [ "$MODE" != "clip" ] && [ -z "$URL" ]; then
-            echo "would_render=false" >> $GITHUB_OUTPUT
-            exit 0
+          if [ -z "$CAMP" ]; then CAMP="mena_tech_talks"; fi
+          MAX_C="${{ github.event.inputs.max_clips }}"
+          if [ -z "$MAX_C" ]; then MAX_C="1"; fi
+          python src/run_pipeline.py --mode "$MODE" $URL_ARG --campaign-id "$CAMP" --max-clips "$MAX_C" --export-plan clip_plan.json
+          if [ "${{ github.event.inputs.dry_run }}" != "true" ] && [ -s clip_plan.json ]; then
+            echo "should_render=true" >> $GITHUB_OUTPUT
+          else
+            echo "should_render=false" >> $GITHUB_OUTPUT
           fi
-          
-          python src/run_pipeline.py --mode export-plan --url "$URL" --campaign-id "$CAMP" --max-clips "$MAX" --export-plan clip_plan.json
-          echo "should_render=$(test -f clip_plan.json && echo 'true' || echo 'false')" >> $GITHUB_OUTPUT
-
       - name: Upload clip plan
-        if: always() && steps.plan.outputs.should_render == 'true'
+        if: steps.plan.outputs.should_render == 'true'
         uses: actions/upload-artifact@v4
         with:
           name: clip-plan
           path: clip_plan.json
+          retention-days: 1
 
   render_youtube:
     needs: scout_cloud
     if: needs.scout_cloud.outputs.should_render == 'true'
     runs-on: [self-hosted, Windows]
     steps:
-      - name: Checkout code
-        uses: actions/checkout@v4
-
-      - name: Download clip plan
-        uses: actions/download-artifact@v4
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
         with:
           name: clip-plan
-          path: .
-
-      - name: Run render-plan
+      - name: Render on Windows runner & send to Telegram
+        shell: powershell
         env:
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
         run: |
-          if exist .venv\Scripts\python.exe (
-            .venv\Scripts\python.exe src/run_pipeline.py --mode render-plan --plan-file clip_plan.json
-          ) else (
-            python src/run_pipeline.py --mode render-plan --plan-file clip_plan.json
-          )
-
-      - name: Commit processed videos
+          $py = "C:\Whop-Clipper\.venv\Scripts\python.exe"
+          if (-not (Test-Path $py)) { $py = "python" }
+          & $py src/run_pipeline.py --mode render-plan --plan-file clip_plan.json
+      - name: Save processed video history
+        shell: powershell
         run: |
-          if exist campaigns\processed_videos.json (
+          if (Test-Path "campaigns/processed_videos.json") {
+            git config user.name "whop-clipper-bot"
+            git config user.email "khaledbennaceur91@gmail.com"
             git add campaigns/processed_videos.json
-            git commit -m "docs: mark processed videos [skip ci]"
-            git push origin main
-          )
-
+            git diff --cached --quiet
+            if ($LASTEXITCODE -ne 0) {
+              git commit -m "chore: mark processed YouTube video [skip ci]"
+              git push origin main
+            }
+          }
       - name: Upload video artifacts
         if: always()
         uses: actions/upload-artifact@v4
