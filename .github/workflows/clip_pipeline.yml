@@ -4,89 +4,116 @@ on:
   workflow_dispatch:
     inputs:
       mode:
-        description: 'Mode (clip or auto-scout)'
+        description: 'Mode'
         required: true
         type: choice
         options:
-          - clip
           - auto-scout
-        default: clip
+          - clip
+        default: auto-scout
       video_url:
         description: 'YouTube video URL (required if mode=clip)'
         required: false
         type: string
         default: ''
       campaign_id:
-        description: 'Campaign ID (e.g. sample_campaign or mena_tech_talks)'
+        description: 'Campaign ID (e.g. mena_tech_talks)'
         required: false
         type: string
-        default: 'sample_campaign'
+        default: 'mena_tech_talks'
       max_clips:
         description: 'Max top ranked clips to render'
         required: false
         type: number
-        default: 2
+        default: 1
       dry_run:
         description: 'Dry run (no download or render)'
         required: false
         type: boolean
         default: false
-  schedule:
-    - cron: '0 18 * * *'
+
+permissions:
+  contents: write
 
 jobs:
-  build:
+  scout_cloud:
     runs-on: ubuntu-latest
+    outputs:
+      should_render: ${{ steps.plan.outputs.should_render }}
     steps:
       - name: Checkout code
         uses: actions/checkout@v4
 
-      - name: Set up Python 3.11
+      - name: Set up Python
         uses: actions/setup-python@v5
         with:
           python-version: '3.11'
           cache: 'pip'
 
-      - name: Install ffmpeg
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y ffmpeg
-
       - name: Install dependencies
         run: |
           python -m pip install --upgrade pip
-          pip install -r requirements.txt
+          pip install requests youtube-transcript-api python-dotenv
 
-      - name: Prepare cookies (if provided)
-        env:
-          YT_COOKIES_B64: ${{ secrets.YT_COOKIES_B64 }}
-        run: |
-          if [ -n "$YT_COOKIES_B64" ]; then
-            echo "$YT_COOKIES_B64" | base64 -d > /tmp/cookies.txt
-            echo "YT_COOKIES_PATH=/tmp/cookies.txt" >> $GITHUB_ENV
-          fi
-
-      - name: Run clipping pipeline
-        id: run-pipeline
+      - name: Export clip plan
+        id: plan
         env:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
           OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
+        run: |
+          MODE="${{ github.event.inputs.mode }}"
+          URL="${{ github.event.inputs.video_url }}"
+          CAMP="${{ github.event.inputs.campaign_id }}"
+          MAX="${{ github.event.inputs.max_clips }}"
+          
+          if [ "$MODE" != "clip" ] && [ -z "$URL" ]; then
+            echo "would_render=false" >> $GITHUB_OUTPUT
+            exit 0
+          fi
+          
+          python src/run_pipeline.py --mode export-plan --url "$URL" --campaign-id "$CAMP" --max-clips "$MAX" --export-plan clip_plan.json
+          echo "should_render=$(test -f clip_plan.json && echo 'true' || echo 'false')" >> $GITHUB_OUTPUT
+
+      - name: Upload clip plan
+        if: always() && steps.plan.outputs.should_render == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: clip-plan
+          path: clip_plan.json
+
+  render_youtube:
+    needs: scout_cloud
+    if: needs.scout_cloud.outputs.should_render == 'true'
+    runs-on: [self-hosted, Windows]
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Download clip plan
+        uses: actions/download-artifact@v4
+        with:
+          name: clip-plan
+          path: .
+
+      - name: Run render-plan
+        env:
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
         run: |
-          MODE="${{ github.event.inputs.mode }}"
-          if [ -z "$MODE" ]; then MODE="auto-scout"; fi
-          DRY_FLAG=""
-          if [ "${{ github.event.inputs.dry_run }}" = "true" ]; then DRY_FLAG="--dry-run"; fi
-          URL_ARG=""
-          if [ -n "${{ github.event.inputs.video_url }}" ]; then URL_ARG="--url ${{ github.event.inputs.video_url }}"; fi
-          CAMP_ID="${{ github.event.inputs.campaign_id }}"
-          CAMP_ARG=""
-          if [ -n "$CAMP_ID" ]; then CAMP_ARG="--campaign-id $CAMP_ID"; fi
-          MAX_C="${{ github.event.inputs.max_clips }}"
-          if [ -z "$MAX_C" ]; then MAX_C="2"; fi
-          python src/run_pipeline.py --mode "$MODE" $URL_ARG $CAMP_ARG --max-clips "$MAX_C" $DRY_FLAG
+          if exist .venv\Scripts\python.exe (
+            .venv\Scripts\python.exe src/run_pipeline.py --mode render-plan --plan-file clip_plan.json
+          ) else (
+            python src/run_pipeline.py --mode render-plan --plan-file clip_plan.json
+          )
+
+      - name: Commit processed videos
+        run: |
+          if exist campaigns\processed_videos.json (
+            git add campaigns/processed_videos.json
+            git commit -m "docs: mark processed videos [skip ci]"
+            git push origin main
+          )
 
       - name: Upload video artifacts
         if: always()
