@@ -10,7 +10,7 @@ if str(_root) not in sys.path:
 from config import get_campaign_by_id, get_active_campaigns, PROCESSED_FILE, RAW_CLIPS_DIR, READY_TO_POST_DIR
 from scout_agent import extract_video_id, scout_video, fetch_channel_rss_feed
 from hook_agent import generate_hook_agent_output
-from clipper_agent import run_clipper_pipeline, transcribe_numpy_whisper, build_ass_subtitle, render_vertical_clip
+# lazy import clipper_agent
 from notifier_agent import send_clipped_video
 
 def load_processed() -> list:
@@ -55,6 +55,7 @@ def build_youtube_plan(url: str, campaign_id: Optional[str], max_clips: int) -> 
     return {"video_id": vid, "url": url, "campaign_id": camp["id"], "clips": hooks["clips"]}
 
 def render_from_plan(plan_file: str, notify: bool = True) -> int:
+    from clipper_agent import run_clipper_pipeline
     p = Path(plan_file)
     if not p.exists():
         print(f"Error: plan file not found: {plan_file}")
@@ -82,6 +83,7 @@ def render_from_plan(plan_file: str, notify: bool = True) -> int:
     return 0 if processed else 1
 
 def run_cloud_source(url: str, campaign_id: str, max_clips: int, dry_run: bool, notify: bool) -> int:
+    from clipper_agent import transcribe_numpy_whisper, build_ass_subtitle, render_vertical_clip
     camp = get_campaign_by_id(campaign_id)
     if not camp:
         print(f"Error: Campaign {campaign_id} not found")
@@ -186,3 +188,4 @@ def main() -> int:
 
 if __name__ == "__main__":
     sys.exit(main())
+
