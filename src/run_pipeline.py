@@ -95,7 +95,7 @@ def run_cloud_source(url: str, campaign_id: str, max_clips: int, dry_run: bool, 
             print(f"[DRY RUN] Would download & analyze Twitch source: {url}")
             return 0
         out_tpl = str(out_dir / "twitch_%(id)s.%(ext)s")
-        r = subprocess.run(["yt-dlp", "-f", "bestvideo[height<=1080][ext=mp4]+bestaudio/best[ext=mp4]/best", "--merge-output-format", "mp4", "-o", out_tpl, url], capture_output=True, text=True, timeout=600)
+        r = subprocess.run([sys.executable, "-m", "yt_dlp", "-f", "bestvideo[height<=1080][ext=mp4]+bestaudio/best[ext=mp4]/best", "--merge-output-format", "mp4", "-o", out_tpl, url], capture_output=True, text=True, timeout=600)
         mp4s = sorted(out_dir.glob("twitch_*.mp4"), key=lambda x: x.stat().st_mtime, reverse=True)
         if r.returncode != 0 or not mp4s:
             print(f"Twitch download error: {r.stderr[-600:]}")
@@ -123,9 +123,9 @@ def run_cloud_source(url: str, campaign_id: str, max_clips: int, dry_run: bool, 
             print(f"[DRY RUN] Would fetch Google Drive assets via gdown: {url}")
             return 0
         if "/folders/" in url:
-            subprocess.run(["gdown", "--folder", url, "-O", str(out_dir)], check=False, timeout=300)
+            subprocess.run([sys.executable, "-m", "gdown", "--folder", url, "-O", str(out_dir)], check=False, timeout=300)
         else:
-            subprocess.run(["gdown", "--fuzzy", url, "-O", str(out_dir) + "/"], check=False, timeout=300)
+            subprocess.run([sys.executable, "-m", "gdown", "--fuzzy", url, "-O", str(out_dir) + "/"], check=False, timeout=300)
         from mashup_agent import run_mashup_pipeline
         res = run_mashup_pipeline(campaign_id, max_clips, False, notify)
         return 0 if "error" not in res else 1
@@ -188,4 +188,5 @@ def main() -> int:
 
 if __name__ == "__main__":
     sys.exit(main())
+
 

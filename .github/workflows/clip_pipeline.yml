@@ -94,6 +94,7 @@ jobs:
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
         run: |
+          $env:PATH = "C:\Whop-Clipper\.venv\Scripts;" + $env:PATH
           $py = "C:\Whop-Clipper\.venv\Scripts\python.exe"
           if (-not (Test-Path $py)) { $py = "python" }
           & $py src/run_pipeline.py --mode render-plan --plan-file clip_plan.json
@@ -117,3 +118,4 @@ jobs:
           name: clipped-videos
           path: ready_to_post/*.mp4
           retention-days: 3
+

@@ -14,7 +14,7 @@ def download_video_segment(video_id: str, start_sec: float, end_sec: float, outp
     s_pad = max(0.0, start_sec - 1.0)
     e_pad = end_sec + 1.0
     cmd = [
-        "yt-dlp",
+        sys.executable, "-m", "yt_dlp",
         "-f", "bestvideo[height<=1080][ext=mp4]+bestaudio[ext=m4a]/best[height<=1080][ext=mp4]/best",
         "--download-sections", f"*{s_pad:.1f}-{e_pad:.1f}",
         "--force-keyframes-at-cuts",
@@ -128,3 +128,4 @@ def run_clipper_pipeline(video_id: str, clip_proposal: Dict[str, Any], max_clips
         "clips_processed": 1,
         "clips": [{**clip_proposal, "output_path": str(out), "duration": en - st}],
     }
+
