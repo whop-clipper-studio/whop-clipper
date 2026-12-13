@@ -15,7 +15,7 @@ def download_video_segment(video_id: str, start_sec: float, end_sec: float, outp
     e_pad = end_sec + 1.0
     cmd = [
         sys.executable, "-m", "yt_dlp",
-        "-f", "bestvideo[height<=1080][ext=mp4]+bestaudio[ext=m4a]/best[height<=1080][ext=mp4]/best",
+        "-f", "bv*[height<=1080]+ba/b[height<=1080]/bv*+ba/b", "--merge-output-format", "mp4",
         "--download-sections", f"*{s_pad:.1f}-{e_pad:.1f}",
         "--force-keyframes-at-cuts",
         "-o", str(output_path),
@@ -24,7 +24,7 @@ def download_video_segment(video_id: str, start_sec: float, end_sec: float, outp
     if cookies_path and Path(cookies_path).exists():
         cmd.extend(["--cookies", cookies_path])
     else:
-        cmd.extend(["--extractor-args", "youtube:player_client=android,web"])
+        pass
     cmd.append(url)
     res = subprocess.run(cmd, capture_output=True, text=True, timeout=300)
     if res.returncode == 0 and output_path.exists():
@@ -128,4 +128,5 @@ def run_clipper_pipeline(video_id: str, clip_proposal: Dict[str, Any], max_clips
         "clips_processed": 1,
         "clips": [{**clip_proposal, "output_path": str(out), "duration": en - st}],
     }
+
 
