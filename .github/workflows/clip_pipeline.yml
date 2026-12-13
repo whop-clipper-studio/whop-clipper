@@ -25,7 +25,7 @@ on:
         description: 'Max top ranked clips to render'
         required: false
         type: number
-        default: 1
+        default: 0
       dry_run:
         description: 'Dry run (cloud analysis only)'
         required: false
@@ -64,7 +64,7 @@ jobs:
           CAMP="${{ github.event.inputs.campaign_id }}"
           if [ -z "$CAMP" ]; then CAMP="mena_tech_talks"; fi
           MAX_C="${{ github.event.inputs.max_clips }}"
-          if [ -z "$MAX_C" ]; then MAX_C="1"; fi
+          if [ -z "$MAX_C" ]; then MAX_C="0"; fi
           python src/run_pipeline.py --mode "$MODE" $URL_ARG --campaign-id "$CAMP" --max-clips "$MAX_C" --export-plan clip_plan.json
           if [ "${{ github.event.inputs.dry_run }}" != "true" ] && [ -s clip_plan.json ]; then
             echo "should_render=true" >> $GITHUB_OUTPUT
@@ -118,4 +118,5 @@ jobs:
           name: clipped-videos
           path: ready_to_post/*.mp4
           retention-days: 3
+
 

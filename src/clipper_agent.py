@@ -11,11 +11,11 @@ else:
 
 def download_video_segment(video_id: str, start_sec: float, end_sec: float, output_path: Path, cookies_path: Optional[str] = None) -> Optional[Path]:
     url = f"https://www.youtube.com/watch?v={video_id}"
-    s_pad = max(0.0, start_sec - 1.0)
-    e_pad = end_sec + 1.0
+    s_pad, e_pad = max(0.0, start_sec - 0.5), end_sec + 0.5
     cmd = [
         sys.executable, "-m", "yt_dlp",
-        "-f", "bv*[height<=1080]+ba/b[height<=1080]/bv*+ba/b", "--merge-output-format", "mp4",
+        "-f", "bv*[height<=720]+ba/b[height<=720]/bv*+ba/b",
+        "--merge-output-format", "mp4",
         "--download-sections", f"*{s_pad:.1f}-{e_pad:.1f}",
         "--force-keyframes-at-cuts",
         "-o", str(output_path),
@@ -23,10 +23,8 @@ def download_video_segment(video_id: str, start_sec: float, end_sec: float, outp
     ]
     if cookies_path and Path(cookies_path).exists():
         cmd.extend(["--cookies", cookies_path])
-    else:
-        pass
     cmd.append(url)
-    res = subprocess.run(cmd, capture_output=True, text=True, timeout=300)
+    res = subprocess.run(cmd, capture_output=True, text=True, timeout=420)
     if res.returncode == 0 and output_path.exists():
         return output_path
     print(f"yt-dlp error: {res.stderr[-600:]}")
@@ -62,7 +60,7 @@ def _ass_time(sec: float) -> str:
     sec = max(0.0, float(sec))
     return f"{int(sec // 3600)}:{int((sec % 3600) // 60):02d}:{sec % 60:05.2f}"
 
-def build_ass_subtitle(segments: List[Dict[str, Any]], output_path: Path) -> Path:
+def build_ass_subtitle(segments: List[Dict[str, Any]], output_path: Path, shift_sec: float = 0.0) -> Path:
     lines = [
         "[Script Info]", "ScriptType: v4.00+", "PlayResX: 1080", "PlayResY: 1920", "WrapStyle: 0", "",
         "[V4+ Styles]", "Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding",
@@ -73,7 +71,7 @@ def build_ass_subtitle(segments: List[Dict[str, Any]], output_path: Path) -> Pat
     for i in range(0, len(words), 3):
         ch = words[i:i + 3]
         phrase = " ".join(x["word"].upper() for x in ch).replace("{", "").replace("}", "")
-        lines.append(f"Dialogue: 0,{_ass_time(ch[0]['start'])},{_ass_time(ch[-1]['end'])},Speech,,0,0,0,,{phrase}")
+        lines.append(f"Dialogue: 0,{_ass_time(ch[0]['start'] + shift_sec)},{_ass_time(ch[-1]['end'] + shift_sec)},Speech,,0,0,0,,{phrase}")
     output_path.write_text("\n".join(lines), encoding="utf-8", errors="replace")
     return output_path
 
@@ -82,23 +80,23 @@ def render_vertical_clip(raw_path: Path, ass_path: Path, output_path: Path, prep
     try:
         shutil.copy2(ass_path, tmp_ass)
         if prepend_climax_offset > 3.0:
-            # Prepend 2.2s climax punch before full context
             fc = (
-                f"[0:v]trim=start={prepend_climax_offset}:end={prepend_climax_offset+2.2},setpts=PTS-STARTPTS,"
-                f"fps=30,scale=1080:1920:force_original_aspect_ratio=increase,scale=iw*1.08:ih*1.08:flags=bilinear,crop=1080:1920,format=yuv420p,setsar=1[vh];"
-                f"[0:v]trim=start=0,setpts=PTS-STARTPTS,fps=30,scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920,format=yuv420p,setsar=1[vb];"
-                f"[0:a]atrim=start={prepend_climax_offset}:end={prepend_climax_offset+2.2},asetpts=PTS-STARTPTS,aresample=48000,aformat=sample_fmts=fltp:channel_layouts=stereo[ah];"
-                f"[0:a]atrim=start=0,asetpts=PTS-STARTPTS,aresample=48000,aformat=sample_fmts=fltp:channel_layouts=stereo[ab];"
-                f"[vh][vb]concat=n=2:v=1:a=0[v_raw];[ah][ab]concat=n=2:v=0:a=1,loudnorm=I=-14:TP=-1.5:LRA=11[a_out];[v_raw]ass={tmp_ass.name}[v_out]"
+                f"[0:v]fps=30,scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920,format=yuv420p,setsar=1,split[vbase1][vbase2];"
+                f"[vbase1]trim=start={prepend_climax_offset}:end={prepend_climax_offset+2.2},setpts=PTS-STARTPTS,scale=iw*1.08:ih*1.08:flags=bilinear,crop=1080:1920[vh];"
+                f"[vbase2]trim=start=0,setpts=PTS-STARTPTS[vb];"
+                f"[0:a]aresample=48000,aformat=sample_fmts=fltp:channel_layouts=stereo,asplit[abase1][abase2];"
+                f"[abase1]atrim=start={prepend_climax_offset}:end={prepend_climax_offset+2.2},asetpts=PTS-STARTPTS[ah];"
+                f"[abase2]atrim=start=0,asetpts=PTS-STARTPTS[ab];"
+                f"[vh][vb]concat=n=2:v=1:a=0[v_raw];[ah][ab]concat=n=2:v=0:a=1,volume=1.25[a_out];[v_raw]ass={tmp_ass.name}[v_out]"
             )
         else:
             fc = (
-                f"[0:v]fps=30,scale=1080:1920:force_original_aspect_ratio=increase,scale=iw*1.08:ih*1.08:flags=bilinear,crop=1080:1920,format=yuv420p,setsar=1[v_raw];"
-                f"[0:a]aresample=48000,aformat=sample_fmts=fltp:channel_layouts=stereo,loudnorm=I=-14:TP=-1.5:LRA=11[a_out];"
+                f"[0:v]fps=30,scale=1080:1920:force_original_aspect_ratio=increase,scale=iw*1.06:ih*1.06:flags=bilinear,crop=1080:1920,format=yuv420p,setsar=1[v_raw];"
+                f"[0:a]aresample=48000,aformat=sample_fmts=fltp:channel_layouts=stereo,volume=1.25[a_out];"
                 f"[v_raw]ass={tmp_ass.name}[v_out]"
             )
-        cmd = ["ffmpeg", "-y", "-i", str(raw_path), "-filter_complex", fc, "-map", "[v_out]", "-map", "[a_out]", "-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-c:a", "aac", "-b:a", "128k", "-movflags", "+faststart", str(output_path)]
-        res = subprocess.run(cmd, capture_output=True, text=True, timeout=300)
+        cmd = ["ffmpeg", "-y", "-i", str(raw_path), "-filter_complex", fc, "-map", "[v_out]", "-map", "[a_out]", "-c:v", "libx264", "-preset", "ultrafast", "-crf", "22", "-c:a", "aac", "-b:a", "128k", "-movflags", "+faststart", str(output_path)]
+        res = subprocess.run(cmd, capture_output=True, text=True, timeout=900)
         if res.returncode == 0 and output_path.exists():
             return True
         print(f"FFmpeg render error: {res.stderr[-800:]}")
@@ -117,16 +115,11 @@ def run_clipper_pipeline(video_id: str, clip_proposal: Dict[str, Any], max_clips
     if not download_video_segment(video_id, st, en, raw, cookies_path):
         return {"video_id": video_id, "clips_processed": 0, "clips": []}
     segs = transcribe_numpy_whisper(raw)
-    ass = build_ass_subtitle(segs, raw.with_suffix(".ass"))
+    shift = 2.2 if climax_rel > 3.0 else 0.0
+    ass = build_ass_subtitle(segs, raw.with_suffix(".ass"), shift_sec=shift)
     ok = render_vertical_clip(raw, ass, out, prepend_climax_offset=climax_rel)
     try: raw.unlink()
     except Exception: pass
     if not ok:
         return {"video_id": video_id, "clips_processed": 0, "clips": []}
-    return {
-        "video_id": video_id,
-        "clips_processed": 1,
-        "clips": [{**clip_proposal, "output_path": str(out), "duration": en - st}],
-    }
-
-
+    return {"video_id": video_id, "clips_processed": 1, "clips": [{**clip_proposal, "output_path": str(out), "duration": en - st}]}

@@ -8,12 +8,7 @@ if "config" not in sys.modules:
 else:
     from src.config import get_api_keys
 
-GEMINI_MODELS = (
-    "gemini-3.8-flash",
-    "gemini-3.5-flash-lite",
-    "gemini-3.6-flash",
-    "gemini-4-hydrogen",
-)
+GEMINI_MODELS = ("gemini-3.8-flash", "gemini-3.5-flash-lite", "gemini-3.6-flash", "gemini-4-hydrogen")
 
 def _call_llm(prompt: str) -> Optional[str]:
     keys = get_api_keys()
@@ -29,7 +24,6 @@ def _call_llm(prompt: str) -> Optional[str]:
                 if r.status_code == 200:
                     print(f"LLM active: {model}")
                     return r.json()["candidates"][0]["content"]["parts"][0]["text"]
-                print(f"{model} status {r.status_code}")
             except Exception as e:
                 print(f"{model} error: {e}")
     if keys.get("groq_api_key"):
@@ -41,7 +35,6 @@ def _call_llm(prompt: str) -> Optional[str]:
                 timeout=60,
             )
             if r.status_code == 200:
-                print("LLM active: groq llama-3.3-70b-versatile")
                 return r.json()["choices"][0]["message"]["content"]
         except Exception as e:
             print(f"Groq error: {e}")
@@ -57,41 +50,25 @@ def _parse_json_array(raw: Optional[str]) -> List[Dict[str, Any]]:
     except Exception:
         s, e = txt.find("["), txt.rfind("]") + 1
         if s != -1 and e > s:
-            try:
-                return json.loads(txt[s:e])
-            except Exception:
-                pass
+            try: return json.loads(txt[s:e])
+            except Exception: pass
     return []
 
-def analyze_youtube_url_with_gemini(video_url: str, campaign: Dict[str, Any], target_cands: int = 5) -> List[Dict[str, Any]]:
+def analyze_youtube_url_with_gemini(video_url: str, campaign: Dict[str, Any], target_cands: int = 10) -> List[Dict[str, Any]]:
     gemini_key = get_api_keys().get("gemini_api_key")
     if not gemini_key:
-        print("GEMINI_API_KEY missing for direct YouTube URL analysis")
         return []
     rules = campaign.get("rules", {})
-    min_d = int(rules.get("min_duration", 20))
-    max_d = int(rules.get("max_duration", 45))
-
-    prompt = f"""Watch and listen to this YouTube video for campaign '{campaign.get('name')}'.
-Extract {target_cands} standalone viral short-form candidates (each {min_d}-{max_d}s) and score EACH 0-100 on virality.
+    min_d, max_d = int(rules.get("min_duration", 20)), int(rules.get("max_duration", 45))
+    prompt = f"""Watch and listen to this full YouTube episode for campaign '{campaign.get('name')}'.
+Extract up to {target_cands} distinct standalone viral short-form moments (each {min_d}-{max_d}s) spread across the entire video, and score EACH strictly 0-100 on virality.
 
 STRICT HOOK-FIRST RULE:
 - NEVER start on slow intros/greetings.
-- Start directly at the shocking/insightful peak OR identify climax_hook_sec inside the clip so we prepend its 2-second climax hook at 0:00.
-- Use accurate seconds (start_sec, end_sec, climax_hook_sec).
+- Start directly at the peak statement (climax_hook_sec == start_sec) OR identify climax_hook_sec inside the clip.
+- Only give >= 80 to genuinely strong scroll-stopping clips.
 - Return ONLY a JSON array sorted highest virality_score first:
-[
-  {{
-    "title": "...",
-    "start_sec": 120.0,
-    "end_sec": 150.0,
-    "climax_hook_sec": 120.0,
-    "virality_score": 90,
-    "caption": "Engaging caption",
-    "hashtags": ["#shorts"],
-    "why_viral": "..."
-  }}
-]"""
+[{{"title":"...","start_sec":120.0,"end_sec":150.0,"climax_hook_sec":120.0,"virality_score":90,"caption":"...","hashtags":["#shorts"],"why_viral":"..."}}]"""
 
     for model in GEMINI_MODELS:
         try:
@@ -105,9 +82,8 @@ STRICT HOOK-FIRST RULE:
             )
             if r.status_code == 200:
                 print(f"Direct YouTube analysis succeeded with: {model}")
-                raw = r.json()["candidates"][0]["content"]["parts"][0]["text"]
-                return _parse_json_array(raw)
-            print(f"Direct YT {model} -> {r.status_code}: {r.text[:220]}")
+                return _parse_json_array(r.json()["candidates"][0]["content"]["parts"][0]["text"])
+            print(f"Direct YT {model} -> {r.status_code}: {r.text[:200]}")
         except Exception as e:
             print(f"Direct YT {model} exception: {e}")
     return []
@@ -116,29 +92,28 @@ def generate_hook_agent_output(
     transcript: Optional[str],
     transcript_with_timestamps: Optional[List[Dict[str, Any]]],
     campaign: Dict[str, Any],
-    max_clips: int = 2,
+    max_clips: int = 0,
     video_url: Optional[str] = None,
 ) -> Dict[str, Any]:
     rules = campaign.get("rules", {})
-    min_d = int(rules.get("min_duration", 20))
-    max_d = int(rules.get("max_duration", 45))
+    min_d, max_d = int(rules.get("min_duration", 20)), int(rules.get("max_duration", 45))
     segs = transcript_with_timestamps or []
     vid_dur = max((s["start"] + s.get("duration", 0) for s in segs), default=7200.0)
+    target_cands = 4 if vid_dur < 360 else (7 if vid_dur < 1200 else 10)
 
     if transcript and segs:
-        target_cands = 4 if vid_dur < 360 else (6 if vid_dur < 1200 else 9)
         prompt = f"""Analyze this timestamped YouTube transcript (duration {vid_dur:.0f}s) for campaign '{campaign.get('name')}'.
-Extract {target_cands} standalone viral candidate clips (each {min_d}-{max_d}s) and score EACH 0-100 on virality.
-STRICT HOOK-FIRST RULE: NEVER start on slow intros/greetings. Start on peak statement or identify climax_hook_sec.
+Extract up to {target_cands} distinct standalone viral clips (each {min_d}-{max_d}s) and score EACH strictly 0-100 on virality.
+STRICT HOOK-FIRST RULE: NEVER start on slow intros. Only score >= 80 for genuinely strong hooks.
 Return ONLY a JSON array sorted highest virality_score first:
 [{{"title":"...","start_sec":120.5,"end_sec":152.0,"climax_hook_sec":120.5,"virality_score":91,"caption":"...","hashtags":["#shorts"],"why_viral":"..."}}]
 
 Transcript:
-{transcript[:24000]}"""
+{transcript[:28000]}"""
         parsed = _parse_json_array(_call_llm(prompt))
     elif video_url:
-        print("Transcript blocked/unavailable -> switching to Gemini Direct YouTube URL analysis...")
-        parsed = analyze_youtube_url_with_gemini(video_url, campaign, target_cands=5)
+        print("Transcript unavailable -> switching to Gemini Direct YouTube URL analysis...")
+        parsed = analyze_youtube_url_with_gemini(video_url, campaign, target_cands=target_cands)
     else:
         parsed = []
 
@@ -160,12 +135,14 @@ Transcript:
         })
 
     valid.sort(key=lambda x: x["virality_score"], reverse=True)
-    filtered = [v for v in valid if v["virality_score"] >= 70] or valid
-    print(f"\n--- YouTube Virality Ranking ({len(filtered)} qualified / {len(valid)} proposed) ---")
+    # Auto mode (max_clips == 0): keep ALL viral clips >= 80/100 (fallback top 3 >= 70)
+    min_score = 80 if max_clips <= 0 else 70
+    filtered = [v for v in valid if v["virality_score"] >= min_score] or [v for v in valid if v["virality_score"] >= 70] or valid
+    print(f"\n--- YouTube Virality Ranking ({len(filtered)} qualified >= {min_score} / {len(valid)} proposed) ---")
     for i, v in enumerate(filtered):
         print(f"  #{i+1} Score {v['virality_score']}/100 | [{v['start_sec']}-{v['end_sec']}s] (Hook@{v['climax_hook_sec']}s) | {v['title']}")
 
-    chosen = filtered[:max_clips]
+    chosen = filtered if max_clips <= 0 else filtered[:max_clips]
     return {
         "campaign_id": campaign.get("id"),
         "campaign_name": campaign.get("name"),

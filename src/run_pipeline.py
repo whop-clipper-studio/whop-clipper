@@ -169,7 +169,7 @@ def main() -> int:
         print("Error: --url required for clip mode")
         return 1
 
-    plan = build_youtube_plan(target_url, target_camp, args.max_clips or 1)
+    plan = build_youtube_plan(target_url, target_camp, args.max_clips)
     if "error" in plan:
         print(f"Error: {plan['error']}")
         return 1
@@ -188,5 +188,6 @@ def main() -> int:
 
 if __name__ == "__main__":
     sys.exit(main())
+
 
 
