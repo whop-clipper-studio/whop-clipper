@@ -64,7 +64,7 @@ def build_ass_subtitle(segments: List[Dict[str, Any]], output_path: Path, shift_
     lines = [
         "[Script Info]", "ScriptType: v4.00+", "PlayResX: 1080", "PlayResY: 1920", "WrapStyle: 0", "",
         "[V4+ Styles]", "Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding",
-        "Style: Speech,Arial,62,&H00FFFFFF,&H0000FFFF,&H00000000,&H80000000,-1,0,0,0,100,100,0,0,1,4,2,2,70,70,420,1", "",
+        "Style: Speech,Arial,62,&H00FFFFFF,&H0000FFFF,&H00000000,&H80000000,-1,0,0,0,100,100,0,0,1,4,2,2,70,70,600,1", "",
         "[Events]", "Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text",
     ]
     words = [w for seg in segments for w in seg.get("words", []) if w.get("word")]
@@ -123,3 +123,4 @@ def run_clipper_pipeline(video_id: str, clip_proposal: Dict[str, Any], max_clips
     if not ok:
         return {"video_id": video_id, "clips_processed": 0, "clips": []}
     return {"video_id": video_id, "clips_processed": 1, "clips": [{**clip_proposal, "output_path": str(out), "duration": en - st}]}
+

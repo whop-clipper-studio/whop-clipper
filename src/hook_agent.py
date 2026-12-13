@@ -136,7 +136,7 @@ Transcript:
 
     valid.sort(key=lambda x: x["virality_score"], reverse=True)
     # Auto mode (max_clips == 0): keep ALL viral clips >= 80/100 (fallback top 3 >= 70)
-    min_score = 80 if max_clips <= 0 else 70
+    min_score = 85 if max_clips <= 0 else 70
     filtered = [v for v in valid if v["virality_score"] >= min_score] or [v for v in valid if v["virality_score"] >= 70] or valid
     print(f"\n--- YouTube Virality Ranking ({len(filtered)} qualified >= {min_score} / {len(valid)} proposed) ---")
     for i, v in enumerate(filtered):
@@ -150,3 +150,4 @@ Transcript:
         "clips_generated": len(chosen),
         "clips": chosen,
     }
+
