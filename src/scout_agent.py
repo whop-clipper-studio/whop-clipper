@@ -50,7 +50,7 @@ def fetch_channel_rss_feed(channel_input: str, limit: int = 8) -> List[Dict[str,
     for em in re.finditer(r"<entry>(.*?)</entry>", r.text, re.DOTALL):
         block = em.group(1)
         vid_m = re.search(r"<yt:videoId>([a-zA-Z0-9_-]{11})</yt:videoId>", block)
-        if not vid_m:
+        if not vid_m or "/shorts/" in block:
             continue
         t_m = re.search(r"<title>(.*?)</title>", block, re.DOTALL)
         p_m = re.search(r"<published>(.*?)</published>", block)
@@ -112,3 +112,4 @@ def scout_video(url: str) -> Dict[str, Any]:
         "transcript": "\n".join(lines),
         "transcript_with_timestamps": segs,
     }
+
