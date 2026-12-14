@@ -6,7 +6,11 @@
     "cpm_usd": 2.5,
     "max_payout_usd": 150.0,
     "min_views": 10000,
-    "required_hashtags": ["#viral", "#shorts", "#trending"],
+    "required_hashtags": [
+      "#viral",
+      "#shorts",
+      "#trending"
+    ],
     "rules": {
       "min_duration": 20,
       "max_duration": 45,
@@ -16,7 +20,7 @@
     "source_channels": [
       "UCs6nmQViDpUw0nuIx9c_WvA"
     ],
-    "active": true
+    "active": false
   },
   {
     "id": "hintora_ai",
@@ -25,7 +29,9 @@
     "cpm_usd": 2.0,
     "max_payout_usd": 250.0,
     "min_views": 2000,
-    "required_hashtags": ["#hintora_partner"],
+    "required_hashtags": [
+      "#hintora_partner"
+    ],
     "rules": {
       "min_duration": 20,
       "max_duration": 26,
@@ -45,7 +51,7 @@
     "source_channels": [],
     "creators_dir": "raw_clips/hintora/creators",
     "screens_dir": "raw_clips/hintora/screens",
-    "active": true
+    "active": false
   },
   {
     "id": "mena_tech_talks",
@@ -75,6 +81,33 @@
     ],
     "creators_dir": "raw_clips/mena_tech_talks/creators",
     "screens_dir": "raw_clips/mena_tech_talks/screens",
+    "active": false
+  },
+  {
+    "id": "ymh_2b1c_december",
+    "name": "December 2B1C Clipping",
+    "platform": "contentrewards",
+    "cpm_usd": 1.0,
+    "max_payout_usd": 150.0,
+    "min_views": 5000,
+    "required_hashtags": [
+      "#2bears1cave",
+      "#tomsegura",
+      "#bertkreischer",
+      "#comedy",
+      "#shorts",
+      "#podcast"
+    ],
+    "required_mention": "@2bears1cave",
+    "rules": {
+      "min_duration": 20,
+      "max_duration": 50,
+      "vertical_only": true,
+      "no_ads_or_sponsors": true
+    },
+    "source_channels": [
+      "UC5AQEUAwCh1sGDvkQtkDvUQ"
+    ],
     "active": true
   }
 ]

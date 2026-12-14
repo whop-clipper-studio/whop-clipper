@@ -62,7 +62,7 @@ jobs:
           URL_ARG=""
           if [ -n "${{ github.event.inputs.video_url }}" ]; then URL_ARG="--url ${{ github.event.inputs.video_url }}"; fi
           CAMP="${{ github.event.inputs.campaign_id }}"
-          if [ -z "$CAMP" ]; then CAMP="mena_tech_talks"; fi
+          if [ -z "$CAMP" ]; then CAMP="ymh_2b1c_december"; fi
           MAX_C="${{ github.event.inputs.max_clips }}"
           if [ -z "$MAX_C" ]; then MAX_C="0"; fi
           python src/run_pipeline.py --mode "$MODE" $URL_ARG --campaign-id "$CAMP" --max-clips "$MAX_C" --export-plan clip_plan.json
