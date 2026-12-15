@@ -8,7 +8,7 @@ if "config" not in sys.modules:
 else:
     from src.config import get_api_keys
 
-GEMINI_MODELS = ("gemini-3.8-flash", "gemini-3.5-flash-lite", "gemini-3.6-flash", "gemini-4-hydrogen")
+GEMINI_MODELS = ("gemini-2.0-flash", "gemini-1.5-flash", "gemini-1.5-pro")
 
 def _call_llm(prompt: str) -> Optional[str]:
     keys = get_api_keys()
