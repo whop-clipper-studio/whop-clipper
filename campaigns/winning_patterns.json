@@ -1,0 +1,15 @@
+{
+  "updated_at": "2026-12-16T12:45:05.402980+00:00",
+  "optimal_duration_range": [
+    20,
+    30
+  ],
+  "winning_patterns": [
+    "Strong first-2s hook",
+    "Max 2 uploads/day"
+  ],
+  "avoid_patterns": [
+    "Uploading 3+ videos/day (spam throttle)",
+    "Ad reads"
+  ]
+}
