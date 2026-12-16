@@ -129,6 +129,70 @@ def run_cloud_source(url: str, campaign_id: str, max_clips: int, dry_run: bool, 
         from mashup_agent import run_mashup_pipeline
         res = run_mashup_pipeline(campaign_id, max_clips, False, notify)
         return 0 if "error" not in res else 1
+    if url.lower().startswith("http"):
+        import requests
+        if dry_run:
+            print(f"[DRY RUN] Would download and clip direct media: {url[:80]}...")
+            return 0
+        src_mp4 = out_dir / "direct_source.mp4"
+        print(f"Downloading direct cloud video for {campaign_id}...")
+        try:
+            with requests.get(url, stream=True, timeout=180) as r:
+                r.raise_for_status()
+                with open(src_mp4, "wb") as f:
+                    for chunk in r.iter_content(chunk_size=1024 * 1024):
+                        if chunk:
+                            f.write(chunk)
+        except Exception as e:
+            print(f"Direct download error: {e}")
+            return 1
+        if not src_mp4.exists() or src_mp4.stat().st_size < 10000:
+            print("Downloaded file invalid or empty.")
+            return 1
+        segs = transcribe_numpy_whisper(src_mp4)
+        transcript = "\n".join(f"[{s['start']:.1f}s] {s['text']}" for s in segs) if segs else ""
+        hooks = generate_hook_agent_output(transcript, [{"text": s["text"], "start": s["start"], "duration": s["end"] - s["start"]} for s in segs], camp, max_clips) if transcript.strip() else {"clips": []}
+        clips = hooks.get("clips", [])
+        if not clips:
+            pr = subprocess.run(["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "default=noprint_wrappers=1:nokey=1", str(src_mp4)], capture_output=True, text=True, timeout=30)
+            total_dur = float(pr.stdout.strip() or 60.0)
+            n = max(1, min(int(max_clips or 2), 4))
+            win = 22.0
+            step = max(win + 2.0, (total_dur - win - 6.0) / max(1, n))
+            clips = []
+            for i in range(n):
+                st = round(min(max(4.0, 4.0 + i * step), max(4.0, total_dur - win - 1.0)), 1)
+                en = round(min(st + win, total_dur - 0.5), 1)
+                if en - st >= 12.0:
+                    clips.append({
+                        "title": f"{camp.get('name', campaign_id)} Highlight #{i+1}",
+                        "start_sec": st,
+                        "end_sec": en,
+                        "climax_hook_sec": st,
+                        "virality_score": 88 - i * 2,
+                        "caption": camp.get("rules", {}).get("default_caption", f"{camp.get('name')} looks incredible!"),
+                        "hashtags": camp.get("required_hashtags", ["#Ad", "#Shorts"]),
+                    })
+        rendered = []
+        for idx, clip in enumerate(clips[:int(max_clips or 2)]):
+            st, en = float(clip["start_sec"]), float(clip["end_sec"])
+            sub_raw = out_dir / f"direct_seg_{idx}.mp4"
+            subprocess.run(["ffmpeg", "-y", "-ss", str(st), "-i", str(src_mp4), "-t", str(en - st), "-vf", "scale=1920:1080:force_original_aspect_ratio=decrease", "-c:v", "libx264", "-preset", "ultrafast", "-crf", "18", "-c:a", "aac", str(sub_raw)], capture_output=True, timeout=180)
+            if not sub_raw.exists():
+                continue
+            c_segs = transcribe_numpy_whisper(sub_raw)
+            ass = sub_raw.with_suffix(".ass")
+            if c_segs:
+                ass = build_ass_subtitle(c_segs, ass)
+            else:
+                ass.write_text("[Script Info]\nScriptType: v4.00+\nPlayResX: 1080\nPlayResY: 1920\n\n[V4+ Styles]\nFormat: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\nStyle: Default,Arial,60,&H00FFFFFF,&H000000FF,&H00000000,&H64000000,-1,0,0,0,100,100,0,0,1,3,0,2,20,20,600,1\n\n[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n", encoding="utf-8")
+            out_final = READY_TO_POST_DIR / f"{campaign_id}_cloud_{idx+1}.mp4"
+            if render_vertical_clip(sub_raw, ass, out_final, prepend_climax_offset=0.0):
+                rendered.append({**clip, "output_path": str(out_final), "duration": en - st})
+        if notify:
+            for c in rendered:
+                send_clipped_video(Path(c["output_path"]), c, camp)
+        return 0 if rendered else 1
     print("Error: URL must be twitch.tv or drive.google.com")
     return 1
 

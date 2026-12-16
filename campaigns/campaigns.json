@@ -109,5 +109,48 @@
       "UC5AQEUAwCh1sGDvkQtkDvUQ"
     ],
     "active": true
+  },
+  {
+    "id": "spyro_reveal",
+    "name": "Spyro A Realm Beyond - Reveal Clipping",
+    "platform": "contentrewards",
+    "cpm_usd": 2.0,
+    "max_payout_usd": 500.0,
+    "min_views": 1000,
+    "required_hashtags": [
+      "#Ad",
+      "#Spyro",
+      "#SpyroARealmBeyond",
+      "#Gaming"
+    ],
+    "required_mention": "@SpyroTheDragon",
+    "rules": {
+      "min_duration": 15,
+      "max_duration": 30,
+      "vertical_only": true,
+      "default_caption": "Spyro is back, and Emestria looks incredible! @SpyroTheDragon"
+    },
+    "active": true
+  },
+  {
+    "id": "samsung_foldable",
+    "name": "Samsung Galaxy Foldable Comparison",
+    "platform": "contentrewards",
+    "cpm_usd": 2.0,
+    "max_payout_usd": 500.0,
+    "min_views": 1000,
+    "required_hashtags": [
+      "#Ad",
+      "#ExploreGalaxy"
+    ],
+    "rules": {
+      "min_duration": 15,
+      "max_duration": 28,
+      "vertical_only": true,
+      "punch_zoom_first_sec": 2,
+      "punch_zoom_factor": 1.08,
+      "default_caption": "Somehow Galaxy made me pick a side. Galaxy Z Fold8"
+    },
+    "active": true
   }
 ]
