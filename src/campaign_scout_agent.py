@@ -107,17 +107,22 @@ def _call_llm(prompt: str) -> Optional[str]:
 
 
 def rank_campaigns_with_ai(items: List[Dict[str, str]], cards_text: str, top_n: int = 5) -> List[Dict[str, Any]]:
-    prompt = f"""You are a clipping campaign scout for a clipper operating from ALGERIA with:
-- Instagram (@khaledusa504, 0-100 followers, English/Global OK)
-- YouTube Shorts (@khaledusa-j2t, new channel, English/Global OK)
-- TikTok (@khaledusa8, 160 followers, currently Algerian/French traffic; good for visual gaming/sports or French campaigns, BAD for US-only)
+    prompt = f"""You are a strict clipping campaign scout for a creator operating from ALGERIA with:
+- YouTube Shorts #1 (@khaledusa-j2t): PROVEN 94% Tier 1-2 audience (US/UK/CA/AU). STRICTLY for Comedy, Podcasts, and organic Entertainment WITHOUT #Ad! Do NOT route Gaming trailers or #Ad-heavy campaigns here.
+- Instagram (@khaledusa504): English/Global Creator Reels (Tech/Entertainment). Avoid heavy #Ad if low-reach.
+- TikTok (@khaledusa8): 160 followers, 94% Algeria traffic. ONLY for French-language or MENA-friendly campaigns. NEVER US-only or strict <30% Tier-3 campaigns.
+
+STRICT BLACKLIST (NEVER PICK THESE):
+- Call of Duty MW4 (complex GCC/Gulf traps), SEGA / STRANGER THAN HEAVEN (US/CA only trap), Clip Pro Pickleball (30d+50% US/CA trap).
+- Gambling, Crypto, or campaigns requiring 100+ / 1000+ followers.
+- Nearly empty budgets (<$500 remaining or >85% spent).
 
 TARGET PROFILE (score Fit 0-100):
-1. CPM between $1.00 and $3.00 per 1K views (sweet spot: low crowd, fair payout). Avoid <$0.75 or ultra-crowded >$4.
-2. BEST niches: Podcasts, Gaming, Sports, Entertainment, Personal Brand (high organic virality, no #ad suppression, easy to automate from YouTube/Twitch/Drive).
-3. BOOST fresh campaigns (1d-14d old) and decent budgets ($2.5K - $50K).
-4. REJECT / heavily penalize: US-only, US+UK, UK-only, GCC/Gulf, Gambling, Crypto, or campaigns clearly demanding 1,000+ followers.
-5. Also spot any French (FR) campaigns (good for 00:30 CET TikTok France).
+1. CPM between $1.00 and $3.50 per 1K views.
+2. HIGHEST PRIORITY: Campaigns with NO #Ad / #Sponsored requirement (Podcasts, Comedy, Entertainment, Creator Clips) — because #Ad kills organic reach on new channels!
+3. Penalize campaigns requiring #Ad unless budget is huge ($10K+) and CPM >= $2.00.
+4. BOOST fresh campaigns (1d-14d old) with large remaining budgets ($3K - $50K).
+5. Spot good French campaigns ONLY for TikTok midnight CET if no Gulf/strict EU trap.
 
 Match each chosen campaign to its exact URL from the list below.
 Return ONLY a JSON array of the top {top_n} campaigns sorted by fit_score descending:
@@ -126,20 +131,20 @@ Return ONLY a JSON array of the top {top_n} campaigns sorted by fit_score descen
     "name": "Exact campaign name",
     "url": "Exact URL from list",
     "cpm": "$1.50/1K",
-    "budget": "$7.5K",
-    "category_age": "4d Podcasts",
+    "budget": "$10K",
+    "category_age": "4d Entertainment",
     "fit_score": 93,
-    "best_platform": "IG Reels + YT Shorts",
-    "why": "Short 1-sentence reason in Arabic"
+    "best_platform": "YT Shorts + IG Reels",
+    "why": "Short 1-sentence reason in Arabic mentioning best channel"
   }}
 ]
 
 CAMPAIGN URL LIST ({len(items)} total):
 {json.dumps(items[:65], ensure_ascii=False)}
 
-VISIBLE DISCOVER CARDS TEXT (contains CPM, budget, agency, age, category):
-{cards_text}
-"""
+VISIBLE DISCOVER CARDS TEXT:
+{cards_text}"""
+
     raw = _call_llm(prompt)
     if not raw:
         return []
@@ -226,19 +231,23 @@ def enrich_picks_with_details(picks: List[Dict[str, Any]], items: List[Dict[str,
             if resp.status_code != 200:
                 continue
             raw_html = resp.text
-            unesc = raw_html.replace('\\"', '"').replace("\\/", "/")
+            unesc = raw_html.replace('\\"', '"').replace("\\/", "/").replace("\\n", " ")
             ext_links = []
             for m in re.finditer(r'https?://(?:drive\.google\.com|docs\.google\.com|f\.io|next\.frame\.io|frame\.io|dropbox\.com|youtu\.be|www\.youtube\.com)[^\s"\'<>\\]+', unesc):
                 lnk = m.group(0).rstrip(".,;)")
                 if lnk not in ext_links and "contentrewards" not in lnk:
                     ext_links.append(lnk)
+
             no_js = re.sub(r"<(script|style)[^>]*>.*?</\1>", " ", raw_html, flags=re.DOTALL | re.I)
-            vis = re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", no_js)).strip()[:6000]
+            vis = re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", no_js)).strip()
+            rsc_chunks = " ".join(re.findall(r'"(?:description|instructions|guidelines|requirements|rules|caption|hashtags|budget|remaining|endCard|requirementsText)[^"]*"\s*:\s*"([^"]{4,600})"', unesc, flags=re.I))
+            combined = (vis[:4000] + " | RSC_DATA: " + rsc_chunks[:3500]).strip()
+
             prompt = (
-                "Extract campaign details from this Content Rewards page text.\n"
+                "Extract campaign details from this Content Rewards campaign page.\n"
                 "Return ONLY valid JSON: "
-                '{"budget_left":"...","requires_ad":"Yes or No or Login-Required","rules_ar":"concise 1-2 line Arabic summary of geo/caption/end-card rules or login notice"}.\n'
-                f"Text: {vis}"
+                '{"budget_left":"exact remaining $ or Unknown","requires_ad":"Yes (#Ad) or No (Organic) or Unknown (Login)","rules_ar":"concise 1-2 line Arabic summary of geo rules, hashtags, end-card, min views, or Login required"}.\n'
+                f"Text: {combined}"
             )
             info = None
             if gkey:
@@ -266,18 +275,20 @@ def enrich_picks_with_details(picks: List[Dict[str, Any]], items: List[Dict[str,
                         info = json.loads(r.json()["choices"][0]["message"]["content"])
                 except Exception:
                     pass
+
             extra = []
             if info:
                 bl = info.get("budget_left", "?")
                 ad = info.get("requires_ad", "?")
                 rl = info.get("rules_ar", "")
-                extra.append(f"Budget Left: {bl} | #Ad: {ad}")
+                extra.append(f"المتبقي: {bl} | #Ad: {ad}")
                 if rl:
-                    extra.append(f"Rules: {rl}")
+                    extra.append(f"الشروط: {rl}")
             if ext_links:
-                extra.append("Assets: " + " | ".join(ext_links[:3]))
+                extra.append("روابط التحميل: " + " | ".join(ext_links[:3]))
             if extra:
-                p["reason_ar"] = (p.get("reason_ar") or "") + "\n" + "\n".join(extra)
+                base_why = p.get("why") or p.get("reason_ar") or ""
+                p["why"] = (base_why + "\n" + "\n".join(extra)).strip()
         except Exception as e:
             print(f"Detail enrich skip for {c_url}: {e}")
     return picks
