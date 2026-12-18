@@ -22,7 +22,7 @@ else:
     from src.config import get_api_keys, BASE_DIR
 
 SEEN_CAMPAIGNS_FILE = BASE_DIR / "campaigns" / "seen_campaigns.json"
-GEMINI_MODELS = ("gemini-3.8-flash", "gemini-3.5-flash-lite", "gemini-3.6-flash", "gemini-4-hydrogen")
+GEMINI_MODELS = ("gemini-3.5-flash-lite", "gemini-3.8-flash", "gemini-flash-latest")
 
 
 def fetch_contentrewards_discover() -> Dict[str, Any]:
@@ -198,6 +198,90 @@ def send_scout_report_telegram(picks: List[Dict[str, Any]]) -> bool:
     return False
 
 
+
+def enrich_picks_with_details(picks: List[Dict[str, Any]], items: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    import os
+    url_map = {it.get("name", "").lower(): it.get("url", "") for it in items if it.get("url")}
+    id_map = {it.get("id", ""): it.get("url", "") for it in items if it.get("url")}
+    keys = {}
+    try:
+        from config import get_api_keys
+        keys = get_api_keys()
+    except Exception:
+        try:
+            from src.config import get_api_keys
+            keys = get_api_keys()
+        except Exception:
+            pass
+    gkey = keys.get("gemini_api_key") or os.environ.get("GEMINI_API_KEY", "")
+    groq_key = keys.get("groq_api_key") or os.environ.get("GROQ_API_KEY", "")
+
+    for p in picks:
+        c_url = p.get("url") or id_map.get(p.get("id", "")) or url_map.get(p.get("name", "").lower(), "")
+        if not c_url:
+            continue
+        p["url"] = c_url
+        try:
+            resp = requests.get(c_url, headers={"User-Agent": "Mozilla/5.0"}, timeout=15)
+            if resp.status_code != 200:
+                continue
+            raw_html = resp.text
+            unesc = raw_html.replace('\\"', '"').replace("\\/", "/")
+            ext_links = []
+            for m in re.finditer(r'https?://(?:drive\.google\.com|docs\.google\.com|f\.io|next\.frame\.io|frame\.io|dropbox\.com|youtu\.be|www\.youtube\.com)[^\s"\'<>\\]+', unesc):
+                lnk = m.group(0).rstrip(".,;)")
+                if lnk not in ext_links and "contentrewards" not in lnk:
+                    ext_links.append(lnk)
+            no_js = re.sub(r"<(script|style)[^>]*>.*?</\1>", " ", raw_html, flags=re.DOTALL | re.I)
+            vis = re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", no_js)).strip()[:6000]
+            prompt = (
+                "Extract campaign details from this Content Rewards page text.\n"
+                "Return ONLY valid JSON: "
+                '{"budget_left":"...","requires_ad":"Yes or No or Login-Required","rules_ar":"concise 1-2 line Arabic summary of geo/caption/end-card rules or login notice"}.\n'
+                f"Text: {vis}"
+            )
+            info = None
+            if gkey:
+                for mod in GEMINI_MODELS:
+                    try:
+                        r = requests.post(
+                            f"https://generativelanguage.googleapis.com/v1beta/models/{mod}:generateContent?key={gkey}",
+                            json={"contents": [{"parts": [{"text": prompt}]}], "generationConfig": {"temperature": 0.2, "responseMimeType": "application/json"}},
+                            timeout=25,
+                        )
+                        if r.status_code == 200:
+                            info = json.loads(r.json()["candidates"][0]["content"]["parts"][0]["text"])
+                            break
+                    except Exception:
+                        pass
+            if not info and groq_key:
+                try:
+                    r = requests.post(
+                        "https://api.groq.com/openai/v1/chat/completions",
+                        headers={"Authorization": f"Bearer {groq_key}", "Content-Type": "application/json"},
+                        json={"model": "llama-3.3-70b-versatile", "messages": [{"role": "user", "content": prompt}], "response_format": {"type": "json_object"}, "temperature": 0.2},
+                        timeout=25,
+                    )
+                    if r.status_code == 200:
+                        info = json.loads(r.json()["choices"][0]["message"]["content"])
+                except Exception:
+                    pass
+            extra = []
+            if info:
+                bl = info.get("budget_left", "?")
+                ad = info.get("requires_ad", "?")
+                rl = info.get("rules_ar", "")
+                extra.append(f"Budget Left: {bl} | #Ad: {ad}")
+                if rl:
+                    extra.append(f"Rules: {rl}")
+            if ext_links:
+                extra.append("Assets: " + " | ".join(ext_links[:3]))
+            if extra:
+                p["reason_ar"] = (p.get("reason_ar") or "") + "\n" + "\n".join(extra)
+        except Exception as e:
+            print(f"Detail enrich skip for {c_url}: {e}")
+    return picks
+
 def main() -> int:
     parser = argparse.ArgumentParser(description="Scout best clipping campaigns")
     parser.add_argument("--top", type=int, default=5)
@@ -227,6 +311,7 @@ def main() -> int:
     for i, p in enumerate(picks, 1):
         print(f"#{i} [{p.get('fit_score')}/100] {p.get('name')} | {p.get('cpm')} | {p.get('budget')} | {p.get('url')}")
 
+    picks = enrich_picks_with_details(picks, items)
     if not args.no_notify:
         send_scout_report_telegram(picks)
 

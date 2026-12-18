@@ -71,10 +71,12 @@ def analyze_youtube_url_with_gemini(video_url: str, campaign: Dict[str, Any], ta
                 patterns_hint = f"\nCHANNEL ANALYTICS FEEDBACK:\n- BOOST themes/hooks like: {wins}\n- AVOID: {avoids}\n"
         except Exception:
             pass
+    cprompt = os.environ.get("CUSTOM_PROMPT", "").strip()
+    cp_block = f"\nCUSTOM CAMPAIGN PROMPT (HIGHEST PRIORITY):\n{cprompt}\n" if cprompt else ""
     prompt = f"""Watch and listen to this full YouTube episode for campaign '{campaign.get('name')}'.
 Extract up to {target_cands} distinct standalone viral short-form moments (each {min_d}-{max_d}s) spread across the entire video, and score EACH strictly 0-100 on virality.
 
-{patterns_hint}STRICT HOOK-FIRST RULE:
+{patterns_hint}{cp_block}STRICT HOOK-FIRST RULE:
 - NEVER start on slow intros/greetings.
 - Start directly at the peak statement (climax_hook_sec == start_sec) OR identify climax_hook_sec inside the clip.
 - Only give >= 80 to genuinely strong scroll-stopping clips.

@@ -18,6 +18,11 @@ on:
         required: false
         type: number
         default: 1
+      custom_prompt:
+        description: 'Custom campaign prompt / rules'
+        required: false
+        type: string
+        default: ''
       dry_run:
         description: 'Dry run (no render)'
         required: false
@@ -55,8 +60,10 @@ jobs:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
           OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
+          CUSTOM_PROMPT: ${{ github.event.inputs.custom_prompt }}
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          CUSTOM_PROMPT: ${{ github.event.inputs.custom_prompt }}
         run: |
           MODE="--mode cloud-source"
           URL_ARG="--url ${{ github.event.inputs.source_url }}"

@@ -1,0 +1,27 @@
+﻿name: Channel & SEO Audit Agent
+
+on:
+  workflow_dispatch:
+    inputs:
+      channel_handle:
+        description: 'YouTube handle to audit (e.g. @khaledusa-j2t)'
+        required: false
+        type: string
+        default: '@khaledusa-j2t'
+
+jobs:
+  audit_channel:
+    runs-on: [self-hosted, Windows]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Run SEO Audit Agent
+        shell: powershell
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          CHANNEL_HANDLE: ${{ github.event.inputs.channel_handle }}
+        run: |
+          $env:PATH = "C:\Whop-Clipper\.venv\Scripts;" + $env:PATH
+          python src/audit_agent.py

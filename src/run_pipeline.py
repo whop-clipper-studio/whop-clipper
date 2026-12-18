@@ -85,6 +85,16 @@ def render_from_plan(plan_file: str, notify: bool = True) -> int:
 def run_cloud_source(url: str, campaign_id: str, max_clips: int, dry_run: bool, notify: bool) -> int:
     from clipper_agent import transcribe_numpy_whisper, build_ass_subtitle, render_vertical_clip
     camp = get_campaign_by_id(campaign_id)
+    if not camp and campaign_id == "custom":
+        camp = {
+            "id": "custom",
+            "name": "Custom Cloud Campaign",
+            "platform": "contentrewards",
+            "cpm_usd": 2.0,
+            "min_views": 1000,
+            "required_hashtags": ["#Shorts"],
+            "rules": {"min_duration": 15, "max_duration": 35, "vertical_only": True, "default_caption": os.environ.get("CUSTOM_PROMPT", "")[:140] or "Watch till the end!"},
+        }
     if not camp:
         print(f"Error: Campaign {campaign_id} not found")
         return 1

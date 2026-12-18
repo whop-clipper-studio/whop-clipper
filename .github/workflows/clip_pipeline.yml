@@ -26,6 +26,11 @@ on:
         required: false
         type: number
         default: 0
+      custom_prompt:
+        description: 'Custom campaign prompt / rules'
+        required: false
+        type: string
+        default: ''
       dry_run:
         description: 'Dry run (cloud analysis only)'
         required: false
@@ -56,6 +61,7 @@ jobs:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
           OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
+          CUSTOM_PROMPT: ${{ github.event.inputs.custom_prompt }}
         run: |
           MODE="${{ github.event.inputs.mode }}"
           if [ -z "$MODE" ]; then MODE="auto-scout"; fi
@@ -93,6 +99,7 @@ jobs:
         env:
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          CUSTOM_PROMPT: ${{ github.event.inputs.custom_prompt }}
         run: |
           $env:PATH = "C:\Whop-Clipper\.venv\Scripts;" + $env:PATH
           $py = "C:\Whop-Clipper\.venv\Scripts\python.exe"
