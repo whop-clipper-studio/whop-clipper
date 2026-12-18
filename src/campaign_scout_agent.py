@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+﻿#!/usr/bin/env python3
 """
 Campaign Scout Agent - Scrapes contentrewards.com/c/discover (zero login needed),
 scores campaigns (0-100) for Algeria-friendly $1-$3 low-competition fit via Gemini/Groq,
@@ -119,8 +119,8 @@ STRICT BLACKLIST (NEVER PICK THESE):
 
 TARGET PROFILE (score Fit 0-100):
 1. CPM between $1.00 and $3.50 per 1K views.
-2. HIGHEST PRIORITY: Campaigns with NO #Ad / #Sponsored requirement (Podcasts, Comedy, Entertainment, Creator Clips) — because #Ad kills organic reach on new channels!
-3. Penalize campaigns requiring #Ad unless budget is huge ($10K+) and CPM >= $2.00.
+2. HIGHEST PRIORITY: Campaigns with NO #Ad / #Sponsored requirement (Podcasts, Comedy, Entertainment, Creator Clips) â€” because #Ad kills organic reach on new channels!
+3. STRICTLY cap any #Ad / #Sponsored / Spyro / Samsung campaign at fit_score <= 75. ALWAYS rank NO-#Ad organic campaigns (like Movies, Entertainment, Podcasts) 88-98 at the top!
 4. BOOST fresh campaigns (1d-14d old) with large remaining budgets ($3K - $50K).
 5. Spot good French campaigns ONLY for TikTok midnight CET if no Gulf/strict EU trap.
 
@@ -281,11 +281,11 @@ def enrich_picks_with_details(picks: List[Dict[str, Any]], items: List[Dict[str,
                 bl = info.get("budget_left", "?")
                 ad = info.get("requires_ad", "?")
                 rl = info.get("rules_ar", "")
-                extra.append(f"المتبقي: {bl} | #Ad: {ad}")
+                extra.append(f"Ø§Ù„Ù…ØªØ¨Ù‚ÙŠ: {bl} | #Ad: {ad}")
                 if rl:
-                    extra.append(f"الشروط: {rl}")
+                    extra.append(f"Ø§Ù„Ø´Ø±ÙˆØ·: {rl}")
             if ext_links:
-                extra.append("روابط التحميل: " + " | ".join(ext_links[:3]))
+                extra.append("Ø±ÙˆØ§Ø¨Ø· Ø§Ù„ØªØ­Ù…ÙŠÙ„: " + " | ".join(ext_links[:3]))
             if extra:
                 base_why = p.get("why") or p.get("reason_ar") or ""
                 p["why"] = (base_why + "\n" + "\n".join(extra)).strip()
@@ -333,3 +333,4 @@ def main() -> int:
 
 if __name__ == "__main__":
     sys.exit(main())
+
