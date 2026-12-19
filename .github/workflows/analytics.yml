@@ -1,4 +1,4 @@
-﻿name: Daily Analytics & Feedback Loop
+name: Daily Analytics & Feedback Loop
 
 on:
   schedule:
@@ -7,7 +7,7 @@ on:
 
 jobs:
   analyze_performance:
-    runs-on: [self-hosted, Windows]
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - name: Run Analytics Agent & Send Report

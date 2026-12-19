@@ -1,4 +1,4 @@
-﻿name: Channel & SEO Audit Agent
+name: Channel & SEO Audit Agent
 
 on:
   workflow_dispatch:
@@ -11,7 +11,7 @@ on:
 
 jobs:
   audit_channel:
-    runs-on: [self-hosted, Windows]
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - name: Run SEO Audit Agent
