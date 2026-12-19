@@ -113,7 +113,7 @@ def rank_campaigns_with_ai(items: List[Dict[str, str]], cards_text: str, top_n: 
 - TikTok (@khaledusa8): 160 followers, 94% Algeria traffic. ONLY for French-language or MENA-friendly campaigns. NEVER US-only or strict <30% Tier-3 campaigns.
 
 STRICT BLACKLIST (NEVER PICK THESE):
-- Call of Duty MW4 (complex GCC/Gulf traps), SEGA / STRANGER THAN HEAVEN (US/CA only trap), Clip Pro Pickleball (30d+50% US/CA trap).
+- Call of Duty MW4 (complex GCC/Gulf traps), SEGA / STRANGER THAN HEAVEN (US/CA only trap), Clip Pro Pickleball (30d+50% US/CA trap), Cloud Girl (70%+ US-only & no YT Shorts).
 - Gambling, Crypto, or campaigns requiring 100+ / 1000+ followers.
 - Nearly empty budgets (<$500 remaining or >85% spent).
 
