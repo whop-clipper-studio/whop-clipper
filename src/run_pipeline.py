@@ -1,4 +1,4 @@
-import os
+﻿import os
 import re
 #!/usr/bin/env python3
 import argparse, json, re, sys, subprocess
@@ -138,7 +138,7 @@ def run_cloud_source(url: str, campaign_id: str, max_clips: int, dry_run: bool, 
             print(f"[DRY RUN] Would fetch Google Drive assets via gdown: {url}")
             return 0
         if "/folders/" in url:
-            subprocess.run([sys.executable, "-m", "gdown", "--folder", "--remaining-ok", url, "-O", str(out_dir)], check=False, timeout=300)
+            subprocess.run([sys.executable, "-m", "gdown", "--folder", url, "-O", str(out_dir)], check=False, timeout=300)
         else:
             subprocess.run([sys.executable, "-m", "gdown", "--fuzzy", url, "-O", str(out_dir) + "/"], check=False, timeout=300)
         from mashup_agent import run_mashup_pipeline
@@ -267,6 +267,7 @@ def main() -> int:
 
 if __name__ == "__main__":
     sys.exit(main())
+
 
 
 
