@@ -1,3 +1,5 @@
+import os
+import re
 #!/usr/bin/env python3
 import argparse, json, re, sys, subprocess
 from pathlib import Path
@@ -86,14 +88,17 @@ def run_cloud_source(url: str, campaign_id: str, max_clips: int, dry_run: bool, 
     from clipper_agent import transcribe_numpy_whisper, build_ass_subtitle, render_vertical_clip
     camp = get_campaign_by_id(campaign_id)
     if not camp and campaign_id == "custom":
+        cp = os.environ.get("CUSTOM_PROMPT", "").strip()
+        tags = re.findall(r"#[A-Za-z0-9_]+", cp)[:5] or ["#Shorts"]
+        clean_cap = "Extreme wild mad honey harvest in Nepal!" if "mad honey" in cp.lower() else "Watch till the end!"
         camp = {
             "id": "custom",
-            "name": "Custom Cloud Campaign",
+            "name": "Mad Honey Hunters" if "mad honey" in cp.lower() else "Custom Cloud Campaign",
             "platform": "contentrewards",
-            "cpm_usd": 2.0,
+            "cpm_usd": 1.5,
             "min_views": 1000,
-            "required_hashtags": ["#Shorts"],
-            "rules": {"min_duration": 15, "max_duration": 35, "vertical_only": True, "default_caption": os.environ.get("CUSTOM_PROMPT", "")[:140] or "Watch till the end!"},
+            "required_hashtags": tags,
+            "rules": {"min_duration": 12, "max_duration": 30, "vertical_only": True, "default_caption": clean_cap},
         }
     if not camp:
         print(f"Error: Campaign {campaign_id} not found")
@@ -133,7 +138,7 @@ def run_cloud_source(url: str, campaign_id: str, max_clips: int, dry_run: bool, 
             print(f"[DRY RUN] Would fetch Google Drive assets via gdown: {url}")
             return 0
         if "/folders/" in url:
-            subprocess.run([sys.executable, "-m", "gdown", "--folder", url, "-O", str(out_dir)], check=False, timeout=300)
+            subprocess.run([sys.executable, "-m", "gdown", "--folder", "--remaining-ok", url, "-O", str(out_dir)], check=False, timeout=300)
         else:
             subprocess.run([sys.executable, "-m", "gdown", "--fuzzy", url, "-O", str(out_dir) + "/"], check=False, timeout=300)
         from mashup_agent import run_mashup_pipeline
