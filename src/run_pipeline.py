@@ -141,9 +141,44 @@ def run_cloud_source(url: str, campaign_id: str, max_clips: int, dry_run: bool, 
             subprocess.run([sys.executable, "-m", "gdown", "--folder", url, "-O", str(out_dir)], check=False, timeout=300)
         else:
             subprocess.run([sys.executable, "-m", "gdown", "--fuzzy", url, "-O", str(out_dir) + "/"], check=False, timeout=300)
-        from mashup_agent import run_mashup_pipeline
-        res = run_mashup_pipeline(campaign_id, max_clips, False, notify)
-        return 0 if "error" not in res else 1
+        if campaign_id == "hintora_ai":
+            from mashup_agent import run_mashup_pipeline
+            res = run_mashup_pipeline(campaign_id, max_clips, False, notify)
+            return 0 if "error" not in res else 1
+        media_files = sorted([f for f in out_dir.rglob("*") if f.is_file() and f.stat().st_size > 1000000 and f.suffix.lower() in ('.mp4', '.mov', '.mkv', '.webm', '.m4v', '')], key=lambda x: x.stat().st_size, reverse=True)
+        print(f"Found {len(media_files)} Drive video files in {out_dir}", flush=True)
+        if not media_files:
+            print("No video files found in downloaded Drive folder.", flush=True)
+            return 1
+        cprompt = os.environ.get("CUSTOM_PROMPT", "").lower()
+        forbid = ["high", "drug", "trip", "potent", "psychedelic", "buzz", "toxic", "intoxicated", "hallucinate"] if ("mad honey" in cprompt or "mad_honey" in campaign_id or "hallucinate" in cprompt) else []
+        rendered = []
+        n_target = max(1, int(max_clips or 2))
+        for m_idx, src_mp4 in enumerate(media_files[:n_target]):
+            print(f"Processing Drive file {m_idx+1}: {src_mp4.name}", flush=True)
+            pr = subprocess.run(["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "default=noprint_wrappers=1:nokey=1", str(src_mp4)], capture_output=True, text=True, timeout=30)
+            total_dur = float((pr.stdout or "").strip() or 40.0)
+            st = 2.0 if total_dur <= 35.0 else round(min(15.0, total_dur * 0.25), 1)
+            dur = min(22.0, max(12.0, total_dur - st - 0.5))
+            sub_raw = out_dir / f"gd_seg_{m_idx}.mp4"
+            subprocess.run(["ffmpeg", "-y", "-ss", str(st), "-i", str(src_mp4), "-t", str(dur), "-vf", "scale=1920:1080:force_original_aspect_ratio=decrease", "-c:v", "libx264", "-preset", "ultrafast", "-crf", "18", "-c:a", "aac", str(sub_raw)], capture_output=True, timeout=180)
+            if not sub_raw.exists():
+                continue
+            c_segs = transcribe_numpy_whisper(sub_raw)
+            if forbid and c_segs:
+                c_segs = [s for s in c_segs if not any(bw in s.get("text", "").lower() for bw in forbid)]
+            ass = sub_raw.with_suffix(".ass")
+            if c_segs:
+                ass = build_ass_subtitle(c_segs, ass)
+            else:
+                ass.write_text("[Script Info]\nScriptType: v4.00+\nPlayResX: 1080\nPlayResY: 1920\n\n[V4+ Styles]\nFormat: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\nStyle: Default,Arial,60,&H00FFFFFF,&H000000FF,&H00000000,&H64000000,-1,0,0,0,100,100,0,0,1,3,0,2,20,20,600,1\n\n[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n", encoding="utf-8")
+            out_final = READY_TO_POST_DIR / f"{campaign_id}_gd_{m_idx+1}.mp4"
+            if render_vertical_clip(sub_raw, ass, out_final, prepend_climax_offset=0.0):
+                rendered.append({"title": f"{src_mp4.stem[:38]}", "output_path": str(out_final), "duration": dur, "virality_score": 88, "caption": camp.get("rules", {}).get("default_caption", ""), "hashtags": camp.get("required_hashtags", ["#Shorts"])})
+        if notify:
+            for c in rendered:
+                send_clipped_video(Path(c["output_path"]), c, camp)
+        return 0 if rendered else 1
     if url.lower().startswith("http"):
         import requests
         if dry_run:
