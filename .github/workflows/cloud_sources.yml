@@ -63,7 +63,6 @@ jobs:
           CUSTOM_PROMPT: ${{ github.event.inputs.custom_prompt }}
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
-          CUSTOM_PROMPT: ${{ github.event.inputs.custom_prompt }}
         run: |
           MODE="--mode cloud-source"
           URL_ARG="--url ${{ github.event.inputs.source_url }}"
