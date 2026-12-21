@@ -1,3 +1,4 @@
+import re
 import html, sys
 from pathlib import Path
 from typing import Optional, Dict, Any
