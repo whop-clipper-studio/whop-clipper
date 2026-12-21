@@ -1,7 +1,5 @@
-import os
-import re
 #!/usr/bin/env python3
-import argparse, json, re, sys, subprocess
+import argparse, json, os, re, sys, subprocess
 from pathlib import Path
 from typing import Optional, Dict, Any, List
 
@@ -14,6 +12,7 @@ from scout_agent import extract_video_id, scout_video, fetch_channel_rss_feed
 from hook_agent import generate_hook_agent_output
 # lazy import clipper_agent
 from notifier_agent import send_clipped_video
+from logo_utils import extract_logo_config, resolve_logo_asset
 
 def load_processed() -> list:
     if PROCESSED_FILE.exists():
@@ -43,7 +42,23 @@ def build_youtube_plan(url: str, campaign_id: Optional[str], max_clips: int) -> 
     vid = extract_video_id(url)
     if not vid:
         return {"error": f"Invalid YouTube URL: {url}"}
-    camp = get_campaign_by_id(campaign_id) if campaign_id else (get_active_campaigns() or [None])[0]
+    camp = get_campaign_by_id(campaign_id) if campaign_id else None
+    if not camp and campaign_id == "custom":
+        cp = os.environ.get("CUSTOM_PROMPT", "").strip()
+        tags = re.findall(r"#[A-Za-z0-9_]+", cp)[:5] or ["#Shorts"]
+        clean_cap = "Watch till the end!"
+        camp = {
+            "id": "custom",
+            "name": "Custom YouTube Campaign",
+            "platform": "contentrewards",
+            "cpm_usd": 1.5,
+            "min_views": 1000,
+            "required_hashtags": tags,
+            "rules": {"min_duration": 15, "max_duration": 48, "vertical_only": True, "default_caption": clean_cap},
+            "no_ads": True
+        }
+    if not camp:
+        camp = (get_active_campaigns() or [None])[0]
     if not camp:
         return {"error": "Campaign not found"}
     print(f"=== YouTube Scout Plan | {camp.get('name')} | {vid} ===")
@@ -63,15 +78,37 @@ def render_from_plan(plan_file: str, notify: bool = True) -> int:
         print(f"Error: plan file not found: {plan_file}")
         return 1
     plan = json.loads(p.read_text(encoding="utf-8"))
-    vid, cid = plan["video_id"], plan["campaign_id"]
+    vid, cid = plan["video_id"], plan.get("campaign_id", "custom")
     camp = get_campaign_by_id(cid)
+    if not camp and cid == "custom":
+        cp = os.environ.get("CUSTOM_PROMPT", "").strip()
+        tags = re.findall(r"#[A-Za-z0-9_]+", cp)[:5] or ["#Shorts"]
+        clean_cap = "Watch till the end!"
+        camp = {
+            "id": "custom",
+            "name": "Custom YouTube Campaign",
+            "platform": "contentrewards",
+            "cpm_usd": 1.5,
+            "min_views": 1000,
+            "required_hashtags": tags,
+            "rules": {"min_duration": 15, "max_duration": 48, "vertical_only": True, "default_caption": clean_cap},
+            "no_ads": True
+        }
     if not camp:
         print(f"Error: campaign not found: {cid}")
         return 1
+    cp_env = os.environ.get("CUSTOM_PROMPT", "")
+    logo_cfg = plan.get("logo_config") or extract_logo_config(cp_env)
+    logo_path = None
+    if logo_cfg.get("logo_url"):
+        logo_path = resolve_logo_asset(logo_cfg["logo_url"], str(RAW_CLIPS_DIR / cid), logo_cfg.get("preferred_match", ""))
+        print(f"Using campaign logo: {logo_path} ({logo_cfg.get('logo_pos', 'top-left')})")
+    cp_low = cp_env.lower()
+    no_climax = any(k in cp_low for k in ("never cut", "never jump-cut", "no_climax_prepend", "uninterrupted"))
     processed = []
     for clip in plan.get("clips", []):
         print(f"Rendering [{clip.get('start_sec')}-{clip.get('end_sec')}s] Score {clip.get('virality_score', 0)}/100...")
-        res = run_clipper_pipeline(vid, clip, 1)
+        res = run_clipper_pipeline(vid, clip, 1, logo_path=logo_path, logo_pos=logo_cfg.get("logo_pos", "top-left"), no_climax_prepend=no_climax)
         processed.extend(res.get("clips", []))
     if notify and processed:
         for c in processed:
@@ -99,7 +136,7 @@ def run_cloud_source(url: str, campaign_id: str, max_clips: int, dry_run: bool, 
             "cpm_usd": 1.5,
             "min_views": 1000,
             "required_hashtags": tags,
-            "rules": {"min_duration": 12, "max_duration": 30, "vertical_only": True, "default_caption": clean_cap},
+            "rules": {"min_duration": 15, "max_duration": 48, "vertical_only": True, "default_caption": clean_cap},
         }
     if not camp:
         print(f"Error: Campaign {campaign_id} not found")

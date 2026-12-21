@@ -79,7 +79,15 @@ def render_vertical_clip(raw_path: Path, ass_path: Path, output_path: Path, prep
     tmp_ass = Path.cwd() / f"temp_yt_{os.getpid()}_{output_path.stem}.ass"
     try:
         shutil.copy2(ass_path, tmp_ass)
-        if prepend_climax_offset > 3.0:
+        probe = subprocess.run(
+            ["ffprobe", "-v", "error", "-select_streams", "a", "-show_entries", "stream=index", "-of", "csv=p=0", str(raw_path)],
+            capture_output=True, text=True
+        )
+        has_audio = bool(probe.stdout.strip())
+        use_logo = bool(logo_path and Path(logo_path).exists())
+        v_end_label = "[v_sub]" if use_logo else "[v_out]"
+
+        if prepend_climax_offset > 3.0 and has_audio:
             fc = (
                 f"[0:v]fps=30,scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920,format=yuv420p,setsar=1,split[vbase1][vbase2];"
                 f"[vbase1]trim=start={prepend_climax_offset}:end={prepend_climax_offset+2.2},setpts=PTS-STARTPTS,scale=iw*1.08:ih*1.08:flags=bilinear,crop=1080:1920[vh];"
@@ -87,15 +95,32 @@ def render_vertical_clip(raw_path: Path, ass_path: Path, output_path: Path, prep
                 f"[0:a]aresample=48000,aformat=sample_fmts=fltp:channel_layouts=stereo,asplit[abase1][abase2];"
                 f"[abase1]atrim=start={prepend_climax_offset}:end={prepend_climax_offset+2.2},asetpts=PTS-STARTPTS[ah];"
                 f"[abase2]atrim=start=0,asetpts=PTS-STARTPTS[ab];"
-                f"[vh][vb]concat=n=2:v=1:a=0[v_raw];[ah][ab]concat=n=2:v=0:a=1,volume=1.25[a_out];[v_raw]ass={tmp_ass.name}[v_out]"
+                f"[vh][vb]concat=n=2:v=1:a=0[v_raw];[ah][ab]concat=n=2:v=0:a=1,volume=1.25[a_out];[v_raw]ass={tmp_ass.name}{v_end_label}"
             )
         else:
+            audio_part = "[0:a]aresample=48000,aformat=sample_fmts=fltp:channel_layouts=stereo,volume=1.25[a_out];" if has_audio else ""
             fc = (
                 f"[0:v]fps=30,scale=1080:1920:force_original_aspect_ratio=increase,scale=iw*1.06:ih*1.06:flags=bilinear,crop=1080:1920,format=yuv420p,setsar=1[v_raw];"
-                f"[0:a]aresample=48000,aformat=sample_fmts=fltp:channel_layouts=stereo,volume=1.25[a_out];"
-                f"[v_raw]ass={tmp_ass.name}[v_out]"
+                f"{audio_part}"
+                f"[v_raw]ass={tmp_ass.name}{v_end_label}"
             )
-        cmd = ["ffmpeg", "-y", "-i", str(raw_path), "-filter_complex", fc, "-map", "[v_out]", "-map", "[a_out]", "-c:v", "libx264", "-preset", "ultrafast", "-crf", "22", "-c:a", "aac", "-b:a", "128k", "-movflags", "+faststart", str(output_path)]
+
+        cmd = ["ffmpeg", "-y", "-i", str(raw_path)]
+        if use_logo:
+            xy = {
+                "top-left": "48:72",
+                "top-right": "W-w-48:72",
+                "bottom-left": "48:H-h-180",
+                "bottom-right": "W-w-48:H-h-180",
+            }.get((logo_pos or "top-left").lower(), "48:72")
+            fc += f";[1:v]format=rgba,scale=260:130:force_original_aspect_ratio=decrease[logo];[v_sub][logo]overlay={xy}:eof_action=repeat[v_out]"
+            cmd.extend(["-i", str(logo_path)])
+
+        cmd.extend(["-filter_complex", fc, "-map", "[v_out]"])
+        if has_audio:
+            cmd.extend(["-map", "[a_out]", "-c:a", "aac", "-b:a", "128k"])
+        cmd.extend(["-c:v", "libx264", "-preset", "ultrafast", "-crf", "22", "-movflags", "+faststart", str(output_path)])
+
         res = subprocess.run(cmd, capture_output=True, text=True, timeout=900)
         if res.returncode == 0 and output_path.exists():
             return True
@@ -106,10 +131,10 @@ def render_vertical_clip(raw_path: Path, ass_path: Path, output_path: Path, prep
             try: tmp_ass.unlink()
             except Exception: pass
 
-def run_clipper_pipeline(video_id: str, clip_proposal: Dict[str, Any], max_clips: int = 1) -> Dict[str, Any]:
+def run_clipper_pipeline(video_id: str, clip_proposal: Dict[str, Any], max_clips: int = 1, logo_path: Optional[str] = None, logo_pos: str = "top-left", no_climax_prepend: bool = False) -> Dict[str, Any]:
     cookies_path = get_api_keys().get("yt_cookies_path")
     st, en = float(clip_proposal["start_sec"]), float(clip_proposal["end_sec"])
-    climax_rel = max(0.0, float(clip_proposal.get("climax_hook_sec", st)) - st)
+    climax_rel = 0.0 if no_climax_prepend else max(0.0, float(clip_proposal.get("climax_hook_sec", st)) - st)
     raw = RAW_CLIPS_DIR / f"{video_id}_{int(st)}_{int(en)}.mp4"
     out = READY_TO_POST_DIR / f"{video_id}_{int(st)}_{int(en)}.mp4"
     if not download_video_segment(video_id, st, en, raw, cookies_path):
@@ -117,7 +142,7 @@ def run_clipper_pipeline(video_id: str, clip_proposal: Dict[str, Any], max_clips
     segs = transcribe_numpy_whisper(raw)
     shift = 2.2 if climax_rel > 3.0 else 0.0
     ass = build_ass_subtitle(segs, raw.with_suffix(".ass"), shift_sec=shift)
-    ok = render_vertical_clip(raw, ass, out, prepend_climax_offset=climax_rel)
+    ok = render_vertical_clip(raw, ass, out, prepend_climax_offset=climax_rel, logo_path=logo_path, logo_pos=logo_pos)
     try: raw.unlink()
     except Exception: pass
     if not ok:
