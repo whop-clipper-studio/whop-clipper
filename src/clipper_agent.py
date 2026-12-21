@@ -75,7 +75,7 @@ def build_ass_subtitle(segments: List[Dict[str, Any]], output_path: Path, shift_
     output_path.write_text("\n".join(lines), encoding="utf-8", errors="replace")
     return output_path
 
-def render_vertical_clip(raw_path: Path, ass_path: Path, output_path: Path, prepend_climax_offset: float = 0.0) -> bool:
+def render_vertical_clip(raw_path: Path, ass_path: Path, output_path: Path, prepend_climax_offset: float = 0.0, logo_path: Optional[str] = None, logo_pos: str = "top-left") -> bool:
     tmp_ass = Path.cwd() / f"temp_yt_{os.getpid()}_{output_path.stem}.ass"
     try:
         shutil.copy2(ass_path, tmp_ass)

@@ -1,4 +1,4 @@
-﻿import os
+import os
 import re
 #!/usr/bin/env python3
 import argparse, json, re, sys, subprocess
@@ -86,6 +86,7 @@ def render_from_plan(plan_file: str, notify: bool = True) -> int:
 
 def run_cloud_source(url: str, campaign_id: str, max_clips: int, dry_run: bool, notify: bool) -> int:
     from clipper_agent import transcribe_numpy_whisper, build_ass_subtitle, render_vertical_clip
+    from logo_utils import extract_logo_config
     camp = get_campaign_by_id(campaign_id)
     if not camp and campaign_id == "custom":
         cp = os.environ.get("CUSTOM_PROMPT", "").strip()
@@ -118,7 +119,10 @@ def run_cloud_source(url: str, campaign_id: str, max_clips: int, dry_run: bool, 
         src_mp4 = mp4s[0]
         segs = transcribe_numpy_whisper(src_mp4)
         transcript = "\n".join(f"[{s['start']:.1f}s] {s['text']}" for s in segs)
+        logo_config = extract_logo_config(os.environ.get("CUSTOM_PROMPT", ""))
         hooks = generate_hook_agent_output(transcript, [{"text": s["text"], "start": s["start"], "duration": s["end"] - s["start"]} for s in segs], camp, max_clips)
+        if logo_config['logo_url']:
+            hooks["logo_config"] = logo_config
         rendered = []
         for idx, clip in enumerate(hooks.get("clips", [])):
             st, en = float(clip["start_sec"]), float(clip["end_sec"])
@@ -201,7 +205,10 @@ def run_cloud_source(url: str, campaign_id: str, max_clips: int, dry_run: bool, 
             return 1
         segs = transcribe_numpy_whisper(src_mp4)
         transcript = "\n".join(f"[{s['start']:.1f}s] {s['text']}" for s in segs) if segs else ""
-        hooks = generate_hook_agent_output(transcript, [{"text": s["text"], "start": s["start"], "duration": s["end"] - s["start"]} for s in segs], camp, max_clips) if transcript.strip() else {"clips": []}
+        logo_config = extract_logo_config(os.environ.get("CUSTOM_PROMPT", ""))
+        hooks = generate_hook_agent_output(transcript, [{"text": s["text"], "start": s["start"], "duration": s["end"] - s["start"]} for s in segs], camp, max_clips)
+        if logo_config['logo_url']:
+            hooks["logo_config"] = logo_config if transcript.strip() else {"clips": []}
         clips = hooks.get("clips", [])
         if not clips:
             pr = subprocess.run(["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "default=noprint_wrappers=1:nokey=1", str(src_mp4)], capture_output=True, text=True, timeout=30)
@@ -289,6 +296,9 @@ def main() -> int:
         return 1
 
     if args.export_plan:
+        logo_config = extract_logo_config(os.environ.get("CUSTOM_PROMPT", ""))
+        if logo_config['logo_url']:
+            plan['logo_config'] = logo_config
         Path(args.export_plan).write_text(json.dumps(plan, indent=2), encoding="utf-8")
         print(f"Exported plan to {args.export_plan}")
         return 0
