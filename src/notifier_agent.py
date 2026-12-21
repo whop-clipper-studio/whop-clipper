@@ -15,6 +15,10 @@ def format_caption(clip_result: Dict[str, Any], campaign: Dict[str, Any], video_
     cap_txt = html.escape(str(clip_result.get("caption", "")))
     tags = " ".join(campaign.get("required_hashtags") or clip_result.get("hashtags") or ["#shorts"])
     mention = campaign.get("required_mention", "")
+    if campaign.get("no_ads"):
+        cap_txt = re.sub(r"(?i)(?<!\S)#ad\b", "", cap_txt).strip()
+        raw_tags = [t for t in (campaign.get("required_hashtags") or clip_result.get("hashtags") or ["#Shorts"]) if str(t).lower() != "#ad"]
+        tags = " ".join(raw_tags or ["#Shorts"])
     lines = [
         f"<b>{name}</b>",
         f"Virality Score: <b>{clip_result.get('virality_score', 80)}/100</b> | Duration: {clip_result.get('duration', 0):.1f}s",

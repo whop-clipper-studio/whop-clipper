@@ -45,7 +45,7 @@ def build_youtube_plan(url: str, campaign_id: Optional[str], max_clips: int) -> 
     camp = get_campaign_by_id(campaign_id) if campaign_id else None
     if not camp and campaign_id == "custom":
         cp = os.environ.get("CUSTOM_PROMPT", "").strip()
-        tags = re.findall(r"#[A-Za-z0-9_]+", cp)[:5] or ["#Shorts"]
+        tags = [t for t in re.findall(r"#[A-Za-z0-9_]+", cp) if t.lower() != "#ad"][:5] or ["#Shorts"]
         clean_cap = "Watch till the end!"
         camp = {
             "id": "custom",
@@ -82,7 +82,7 @@ def render_from_plan(plan_file: str, notify: bool = True) -> int:
     camp = get_campaign_by_id(cid)
     if not camp and cid == "custom":
         cp = os.environ.get("CUSTOM_PROMPT", "").strip()
-        tags = re.findall(r"#[A-Za-z0-9_]+", cp)[:5] or ["#Shorts"]
+        tags = [t for t in re.findall(r"#[A-Za-z0-9_]+", cp) if t.lower() != "#ad"][:5] or ["#Shorts"]
         clean_cap = "Watch till the end!"
         camp = {
             "id": "custom",
@@ -127,7 +127,7 @@ def run_cloud_source(url: str, campaign_id: str, max_clips: int, dry_run: bool, 
     camp = get_campaign_by_id(campaign_id)
     if not camp and campaign_id == "custom":
         cp = os.environ.get("CUSTOM_PROMPT", "").strip()
-        tags = re.findall(r"#[A-Za-z0-9_]+", cp)[:5] or ["#Shorts"]
+        tags = [t for t in re.findall(r"#[A-Za-z0-9_]+", cp) if t.lower() != "#ad"][:5] or ["#Shorts"]
         clean_cap = "Extreme wild mad honey harvest in Nepal!" if "mad honey" in cp.lower() else "Watch till the end!"
         camp = {
             "id": "custom",
