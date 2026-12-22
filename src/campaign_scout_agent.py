@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """
-Campaign Scout Agent V2.1 - Scrapes contentrewards.com/c/discover,
-scores campaigns via Gemini/Groq, enriches details, enforces HARD ethical/budget/geo filters,
-and sends Top clean picks to Telegram.
+Campaign Scout Agent V2.2 - Scrapes contentrewards.com/c/discover,
+scores campaigns via Gemini/Groq, enriches details, enforces HARD ethical/budget/geo filters
+without false-positives on negative AI explanations, and sends Top clean picks to Telegram.
 """
 
 import os
@@ -24,21 +24,15 @@ else:
 SEEN_CAMPAIGNS_FILE = BASE_DIR / "campaigns" / "seen_campaigns.json"
 GEMINI_MODELS = ("gemini-3.5-flash-lite", "gemini-3.8-flash", "gemini-flash-latest")
 
-HARD_BAN_KEYWORDS = (
-    # Music / singing / live concerts / official sound promos
-    "mumford", "stapleton", "live performance", "official sound", "hit factory",
-    "pretty toes", "daki alem", "music/", "/music", "music &", "concert", "singer",
-    "rapper", "hip hop", "hip-hop", "album", "song promo", "use the official audio",
-    "mute original audio", "??? ????? ??????", "??? ???????", "??????", "????", "???", "?????",
-    # Gambling / Crypto / NSFW
-    "casino", "gambl", "betting", "sportsbook", "poker", "slot", "stake.com",
-    "crypto", "memecoin", "nft", "forex", "onlyfans", "nsfw", "porn", "adult",
-    "????", "?????", "??????",
-    # Known geo / trap campaigns
-    "call of duty mw4", "cod mw4", "stranger than heaven", "sega", "pickleball",
-    "cloud girl", "70%+ us", "70% us", "60%+ tier 1", "60% tier 1", "50%+ us",
-    "us/ca only", "us only", "us-only", "gcc only", "gulf only", "??? ??????",
-    "60% ????? ?? ????? ??????", "50% ??????", "70% ??????",
+TITLE_CAT_BAN_PATTERNS = (
+    r"\bmumford\b", r"\bstapleton\b", r"\blive performance\b", r"\bofficial sound\b",
+    r"\bhit factory\b", r"\bpretty toes\b", r"\bdeki alem\b", r"\bconcert\b",
+    r"\bsinger\b", r"\brapper\b", r"\bhip[\s-]?hop\b", r"\balbum\b", r"\bsong\b",
+    r"\bmusic\b", r"\bcasino\b", r"\bgambl\w*\b", r"\bbetting\b", r"\bsportsbook\b",
+    r"\bpoker\b", r"\bslots?\b", r"\bstake\.com\b", r"\bcrypto\b", r"\bmemecoin\b",
+    r"\bnft\b", r"\bforex\b", r"\bonlyfans\b", r"\bnsfw\b", r"\bporn\b",
+    r"\bcall of duty mw4\b", r"\bcod mw4\b", r"\bstranger than heaven\b",
+    r"\bsega\b", r"\bpickleball\b", r"\bcloud girl\b",
 )
 
 
@@ -66,21 +60,22 @@ def _parse_money(text: Any) -> Optional[float]:
 
 
 def _is_hard_banned(p: Dict[str, Any]) -> Optional[str]:
-    blob = " ".join([
-        str(p.get("name", "")),
-        str(p.get("category_age", "")),
-        str(p.get("why", "")),
-        str(p.get("rules_ar", "")),
-        str(p.get("best_platform", "")),
-    ]).lower()
+    title_cat = f"{p.get('name', '')} {p.get('category_age', '')}".lower()
+    for pat in TITLE_CAT_BAN_PATTERNS:
+        if re.search(pat, title_cat, re.IGNORECASE):
+            return f"banned title/category ({pat})"
 
-    for kw in HARD_BAN_KEYWORDS:
-        if kw in blob:
-            return f"banned keyword '{kw}'"
+    if p.get("is_banned_category"):
+        return "AI flagged music/gambling/crypto/NSFW"
 
     req_ad = str(p.get("requires_ad", "")).lower()
     if req_ad.startswith("yes"):
         return "requires #Ad"
+
+    geo = str(p.get("geo_restriction", "")).strip().lower()
+    if geo and not geo.startswith(("none", "no ", "global", "open", "unknown")):
+        if any(g in geo for g in ("us-only", "us only", "70%", "60%", "50%", "gulf", "gcc", "tier 1 only", "france only")):
+            return f"geo trap ({geo})"
 
     rem = _parse_money(p.get("budget_left"))
     if rem is not None and rem < 1000.0:
@@ -190,7 +185,6 @@ ABSOLUTE HARD EXCLUSIONS (NEVER PICK ANY OF THESE):
 TARGET PROFILE (score Fit 0-100):
 1. CPM >= $1.00/1K and remaining budget >= $1,000.
 2. HIGHEST PRIORITY: Organic NO-#Ad Podcasts, Comedy, Documentary, Creator Clips, or clean French TikTok sports/entertainment (if open to MENA/DZ).
-3. Warn clearly if a campaign requires putting an external URL in the YouTube description (bad for Feature-1 YT, okay for IG/TikTok).
 
 Match each chosen campaign to its exact URL from the list below.
 Return ONLY a JSON array of up to {top_n} compliant candidates sorted by fit_score descending:
@@ -240,7 +234,7 @@ def send_scout_report_telegram(picks: List[Dict[str, Any]]) -> bool:
 
     lines = ["<b>Top Filtered Content Rewards Campaigns Today</b>", ""]
     if not picks:
-        lines.append("?? ???? ?? ???? ????? ?????? ?????????? (>=$1,000 ????? ??????/????/#Ad) ?????.")
+        lines.append("لم تعبر أي حملة فلاتر الأمان والميزانية (>=$1,000 وبدون موسيقى/قمار/#Ad) اليوم.")
     for i, p in enumerate(picks, 1):
         name = html.escape(str(p.get("name", "Campaign")))
         url = html.escape(str(p.get("url", "")))
@@ -348,15 +342,15 @@ def enrich_picks_with_details(picks: List[Dict[str, Any]], items: List[Dict[str,
                 bl = p["budget_left"]
                 ad = p["requires_ad"]
                 rl = p["rules_ar"]
-                extra.append(f"???????: {bl} | #Ad: {ad}")
+                extra.append(f"المتبقي: {bl} | #Ad: {ad}")
                 if p["geo_restriction"].lower() not in ("none", "unknown", ""):
-                    extra.append(f"?????? ?????????: {p['geo_restriction']}")
+                    extra.append(f"القيود الجغرافية: {p['geo_restriction']}")
                 if p["requires_link"]:
-                    extra.append("?? ????? ?????? ?? ??????/????? (?????? ?? IG/TikTok ?? ??? ????? YT)")
+                    extra.append("⚠️ يتطلب رابطاً في البايو/الوصف (يُفضّل لـ IG/TikTok أو بعد توثيق YT)")
                 if rl:
-                    extra.append(f"??????: {rl}")
+                    extra.append(f"الشروط: {rl}")
             if ext_links:
-                extra.append("????? ???????: " + " | ".join(ext_links[:3]))
+                extra.append("روابط التحميل: " + " | ".join(ext_links[:3]))
             if extra:
                 base_why = p.get("why") or p.get("reason_ar") or ""
                 p["why"] = (base_why + "\n" + "\n".join(extra)).strip()
@@ -403,13 +397,6 @@ def main() -> int:
 
     final_picks = []
     for p in enriched:
-        if p.get("is_banned_category"):
-            print(f"[SKIP post-filter] {p.get('name')} -> music/gambling/crypto")
-            continue
-        geo = str(p.get("geo_restriction", "")).lower()
-        if any(g in geo for g in ("us-only", "us only", "70%", "60%", "50%", "gulf", "gcc", "tier 1 only")):
-            print(f"[SKIP post-filter] {p.get('name')} -> geo trap ({geo})")
-            continue
         reason = _is_hard_banned(p)
         if reason:
             print(f"[SKIP post-filter] {p.get('name')} -> {reason}")
