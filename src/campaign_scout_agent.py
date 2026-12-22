@@ -110,7 +110,7 @@ def fetch_contentrewards_discover() -> Dict[str, Any]:
     marker = visible.find("Discover creator campaigns")
     cards_text = visible[marker:] if marker != -1 else visible
 
-    return {"items": items, "cards_text": cards_text[:18000]}
+    return {"items": items, "cards_text": cards_text[:11000]}
 
 
 def load_seen() -> List[str]:
@@ -139,11 +139,13 @@ def _call_llm(prompt: str) -> Optional[str]:
                         "contents": [{"parts": [{"text": prompt}]}],
                         "generationConfig": {"temperature": 0.2, "responseMimeType": "application/json"},
                     },
-                    timeout=50,
+                    timeout=95,
                 )
                 if r.status_code == 200:
                     print(f"Campaign Scout LLM: {model}")
                     return r.json()["candidates"][0]["content"]["parts"][0]["text"]
+                else:
+                    print(f"{model} HTTP {r.status_code}: {r.text[:160]}")
             except Exception as e:
                 print(f"{model} error: {e}")
 
@@ -163,6 +165,8 @@ def _call_llm(prompt: str) -> Optional[str]:
             if r.status_code == 200:
                 print("Campaign Scout LLM: groq llama-3.3-70b-versatile")
                 return r.json()["choices"][0]["message"]["content"]
+            else:
+                print(f"Groq HTTP {r.status_code}: {r.text[:160]}")
         except Exception as e:
             print(f"Groq error: {e}")
     return None
@@ -202,7 +206,7 @@ Return ONLY a JSON array of up to {top_n} compliant candidates sorted by fit_sco
 ]
 
 CAMPAIGN URL LIST ({len(items)} total):
-{json.dumps(items[:75], ensure_ascii=False)}
+{json.dumps(items[:60], ensure_ascii=False)}
 
 VISIBLE DISCOVER CARDS TEXT:
 {cards_text}"""
