@@ -56,13 +56,13 @@ def fetch_youtube_shorts(handle: str = "@khaledusa-j2t") -> List[Dict[str, Any]]
     print(f"Fetching YouTube Shorts stats for {handle}...")
     raw = run_yt_dlp_json(url, flat=True, limit=15, timeout=45)
     videos = []
-    for item in raw:
+    for idx_it, item in enumerate(raw):
         vid = item.get("id") or ""
         v_url = item.get("url") or (f"https://www.youtube.com/shorts/{vid}" if vid else "")
         views = item.get("view_count")
         dur = item.get("duration")
-        if views is None and v_url:
-            detail = run_yt_dlp_json(v_url, flat=False, limit=1, timeout=20)
+        if views is None and v_url and idx_it < 6:
+            detail = run_yt_dlp_json(v_url, flat=False, limit=1, timeout=35)
             if detail:
                 item = detail[0]
                 views = item.get("view_count", 0)
@@ -149,7 +149,7 @@ Return ONLY valid JSON with these exact keys:
                 r = requests.post(
                     f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={gkey}",
                     json={"contents": [{"parts": [{"text": prompt}]}], "generationConfig": {"temperature": 0.3, "responseMimeType": "application/json"}},
-                    timeout=90,
+                    timeout=35,
                 )
                 if r.status_code == 200:
                     txt = r.json()["candidates"][0]["content"]["parts"][0]["text"]
@@ -169,7 +169,7 @@ Return ONLY valid JSON with these exact keys:
                     "response_format": {"type": "json_object"},
                     "temperature": 0.3,
                 },
-                timeout=90,
+                timeout=35,
             )
             if r.status_code == 200:
                 txt = r.json()["choices"][0]["message"]["content"]
@@ -211,7 +211,7 @@ def send_telegram_report(videos: List[Dict[str, Any]], analysis: Dict[str, Any])
     lines.append("<b>AI Diagnosis & Next Steps:</b>")
     lines.append(html.escape(analysis.get("telegram_report_ar", "")))
 
-    msg = "\n".join(lines)
+    msg = "\n".join(lines)[:4000]
     try:
         r = requests.post(
             f"https://api.telegram.org/bot{tok}/sendMessage",

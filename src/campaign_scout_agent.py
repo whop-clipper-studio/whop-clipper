@@ -1,8 +1,8 @@
-﻿#!/usr/bin/env python3
+#!/usr/bin/env python3
 """
-Campaign Scout Agent - Scrapes contentrewards.com/c/discover (zero login needed),
-scores campaigns (0-100) for Algeria-friendly $1-$3 low-competition fit via Gemini/Groq,
-and sends Top picks daily to Telegram.
+Campaign Scout Agent V2.1 - Scrapes contentrewards.com/c/discover,
+scores campaigns via Gemini/Groq, enriches details, enforces HARD ethical/budget/geo filters,
+and sends Top clean picks to Telegram.
 """
 
 import os
@@ -24,31 +24,98 @@ else:
 SEEN_CAMPAIGNS_FILE = BASE_DIR / "campaigns" / "seen_campaigns.json"
 GEMINI_MODELS = ("gemini-3.5-flash-lite", "gemini-3.8-flash", "gemini-flash-latest")
 
+HARD_BAN_KEYWORDS = (
+    # Music / singing / live concerts / official sound promos
+    "mumford", "stapleton", "live performance", "official sound", "hit factory",
+    "pretty toes", "daki alem", "music/", "/music", "music &", "concert", "singer",
+    "rapper", "hip hop", "hip-hop", "album", "song promo", "use the official audio",
+    "mute original audio", "??? ????? ??????", "??? ???????", "??????", "????", "???", "?????",
+    # Gambling / Crypto / NSFW
+    "casino", "gambl", "betting", "sportsbook", "poker", "slot", "stake.com",
+    "crypto", "memecoin", "nft", "forex", "onlyfans", "nsfw", "porn", "adult",
+    "????", "?????", "??????",
+    # Known geo / trap campaigns
+    "call of duty mw4", "cod mw4", "stranger than heaven", "sega", "pickleball",
+    "cloud girl", "70%+ us", "70% us", "60%+ tier 1", "60% tier 1", "50%+ us",
+    "us/ca only", "us only", "us-only", "gcc only", "gulf only", "??? ??????",
+    "60% ????? ?? ????? ??????", "50% ??????", "70% ??????",
+)
+
+
+def _decode_json_str(s: str) -> str:
+    s = re.sub(r"\\u([0-9a-fA-F]{4})", lambda m: chr(int(m.group(1), 16)), s)
+    return html.unescape(s).strip()
+
+
+def _parse_money(text: Any) -> Optional[float]:
+    if not text:
+        return None
+    s = str(text).strip().replace(",", "")
+    if "/1k" in s.lower() or "per 1k" in s.lower():
+        return None
+    m = re.search(r"\$\s*(\d+(?:\.\d+)?)\s*([kKmM]?)", s)
+    if not m:
+        return None
+    val = float(m.group(1))
+    suf = m.group(2).lower()
+    if suf == "k":
+        val *= 1000.0
+    elif suf == "m":
+        val *= 1000000.0
+    return val
+
+
+def _is_hard_banned(p: Dict[str, Any]) -> Optional[str]:
+    blob = " ".join([
+        str(p.get("name", "")),
+        str(p.get("category_age", "")),
+        str(p.get("why", "")),
+        str(p.get("rules_ar", "")),
+        str(p.get("best_platform", "")),
+    ]).lower()
+
+    for kw in HARD_BAN_KEYWORDS:
+        if kw in blob:
+            return f"banned keyword '{kw}'"
+
+    req_ad = str(p.get("requires_ad", "")).lower()
+    if req_ad.startswith("yes"):
+        return "requires #Ad"
+
+    rem = _parse_money(p.get("budget_left"))
+    if rem is not None and rem < 1000.0:
+        return f"remaining budget ${rem:.2f} < $1,000"
+
+    bud = _parse_money(p.get("budget"))
+    if rem is None and bud is not None and bud < 1000.0:
+        return f"total budget ${bud:.2f} < $1,000"
+
+    return None
+
 
 def fetch_contentrewards_discover() -> Dict[str, Any]:
     url = "https://contentrewards.com/c/discover"
     resp = requests.get(url, headers={"User-Agent": "Mozilla/5.0"}, timeout=25)
     resp.raise_for_status()
+    resp.encoding = "utf-8"
     raw = resp.text
 
-    # Extract ItemList JSON-LD / Next.js pushed ListItem objects
     unescaped = raw.replace('\\"', '"').replace("\\\\", "\\")
     items = []
     seen_urls = set()
     for m in re.finditer(r'"@type"\s*:\s*"ListItem"\s*,\s*"name"\s*:\s*"([^"]+)"\s*,\s*"url"\s*:\s*"(https://contentrewards\.com/c/campaigns/[^"]+)"', unescaped):
-        name = html.unescape(m.group(1)).encode("utf-8").decode("unicode_escape", errors="ignore")
+        name = _decode_json_str(m.group(1))
         c_url = m.group(2)
         if c_url not in seen_urls:
             seen_urls.add(c_url)
             items.append({"name": name, "url": c_url, "id": c_url.rsplit("/", 1)[-1]})
 
-    # Extract clean visible card text containing CPM, budgets, categories, age
     no_js = re.sub(r"<(script|style)[^>]*>.*?</\1>", " ", raw, flags=re.DOTALL | re.I)
     visible = re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", no_js)).strip()
     marker = visible.find("Discover creator campaigns")
     cards_text = visible[marker:] if marker != -1 else visible
 
-    return {"items": items, "cards_text": cards_text[:14000]}
+    return {"items": items, "cards_text": cards_text[:18000]}
 
 
 def load_seen() -> List[str]:
@@ -77,7 +144,7 @@ def _call_llm(prompt: str) -> Optional[str]:
                         "contents": [{"parts": [{"text": prompt}]}],
                         "generationConfig": {"temperature": 0.2, "responseMimeType": "application/json"},
                     },
-                    timeout=90,
+                    timeout=50,
                 )
                 if r.status_code == 200:
                     print(f"Campaign Scout LLM: {model}")
@@ -96,7 +163,7 @@ def _call_llm(prompt: str) -> Optional[str]:
                     "messages": [{"role": "user", "content": prompt}],
                     "temperature": 0.2,
                 },
-                timeout=60,
+                timeout=45,
             )
             if r.status_code == 200:
                 print("Campaign Scout LLM: groq llama-3.3-70b-versatile")
@@ -106,33 +173,34 @@ def _call_llm(prompt: str) -> Optional[str]:
     return None
 
 
-def rank_campaigns_with_ai(items: List[Dict[str, str]], cards_text: str, top_n: int = 5) -> List[Dict[str, Any]]:
+def rank_campaigns_with_ai(items: List[Dict[str, str]], cards_text: str, top_n: int = 12) -> List[Dict[str, Any]]:
     prompt = f"""You are a strict clipping campaign scout for a creator operating from ALGERIA with:
-- YouTube Shorts #1 (@khaledusa-j2t): PROVEN 94% Tier 1-2 audience (US/UK/CA/AU). STRICTLY for Comedy, Podcasts, and organic Entertainment WITHOUT #Ad! Do NOT route Gaming trailers or #Ad-heavy campaigns here.
-- Instagram (@khaledusa504): English/Global Creator Reels (Tech/Entertainment). Avoid heavy #Ad if low-reach.
-- TikTok (@khaledusa8): 160 followers, 94% Algeria traffic. ONLY for French-language or MENA-friendly campaigns. NEVER US-only or strict <30% Tier-3 campaigns.
+- YouTube Shorts #1 (@khaledusa-j2t): 94%+ Tier 1-2 audience (US/UK/CA/AU). STRICTLY for English Podcasts, Comedy, and clean Entertainment WITHOUT #Ad and WITHOUT requiring external https:// links in YouTube descriptions (channel is Feature 1 only).
+- YouTube #2 (PIXELRUSH GAMING): New Gaming channel created Dec 20 (in warmup until Dec 24-25; note Gaming candidates separately).
+- Instagram (@khaledusa504): English/Global Creator Reels WITHOUT #Ad.
+- TikTok (@khaledusa8): 160 followers, 94% Algeria traffic. ONLY for French-language or MENA-friendly campaigns with NO France-only/US-only geo trap.
 
-STRICT BLACKLIST (NEVER PICK THESE):
-- Call of Duty MW4 (complex GCC/Gulf traps), SEGA / STRANGER THAN HEAVEN (US/CA only trap), Clip Pro Pickleball (30d+50% US/CA trap), Cloud Girl (70%+ US-only & no YT Shorts).
-- Gambling, Crypto, or campaigns requiring 100+ / 1000+ followers.
-- Nearly empty budgets (<$500 remaining or >85% spent).
+ABSOLUTE HARD EXCLUSIONS (NEVER PICK ANY OF THESE):
+1. ANY Music, Singing, Live Concerts, Rap, Song Promo, or "use official audio/sound" campaigns (e.g., Mumford & Sons, Hit Factory, Deki Alem).
+2. ANY Gambling, Betting, Casino, Crypto, Memecoin, Forex, or Explicit/NSFW/Adult content.
+3. ANY campaign with remaining budget < $1,000 or total budget < $1,000.
+4. ANY campaign requiring #Ad / #Sponsored.
+5. ANY 50%-70%+ US-only, Tier-1-only, or Gulf/GCC-only geo-locked campaign (Call of Duty MW4, SEGA, Cloud Girl, Pickleball, etc.).
 
 TARGET PROFILE (score Fit 0-100):
-1. CPM between $1.00 and $3.50 per 1K views.
-2. HIGHEST PRIORITY: Campaigns with NO #Ad / #Sponsored requirement (Podcasts, Comedy, Entertainment, Creator Clips) â€” because #Ad kills organic reach on new channels!
-3. STRICTLY cap any #Ad / #Sponsored / Spyro / Samsung campaign at fit_score <= 75. ALWAYS rank NO-#Ad organic campaigns (like Movies, Entertainment, Podcasts) 88-98 at the top!
-4. BOOST fresh campaigns (1d-14d old) with large remaining budgets ($3K - $50K).
-5. Spot good French campaigns ONLY for TikTok midnight CET if no Gulf/strict EU trap.
+1. CPM >= $1.00/1K and remaining budget >= $1,000.
+2. HIGHEST PRIORITY: Organic NO-#Ad Podcasts, Comedy, Documentary, Creator Clips, or clean French TikTok sports/entertainment (if open to MENA/DZ).
+3. Warn clearly if a campaign requires putting an external URL in the YouTube description (bad for Feature-1 YT, okay for IG/TikTok).
 
 Match each chosen campaign to its exact URL from the list below.
-Return ONLY a JSON array of the top {top_n} campaigns sorted by fit_score descending:
+Return ONLY a JSON array of up to {top_n} compliant candidates sorted by fit_score descending:
 [
   {{
     "name": "Exact campaign name",
     "url": "Exact URL from list",
     "cpm": "$1.50/1K",
     "budget": "$10K",
-    "category_age": "4d Entertainment",
+    "category_age": "4d Podcast",
     "fit_score": 93,
     "best_platform": "YT Shorts + IG Reels",
     "why": "Short 1-sentence reason in Arabic mentioning best channel"
@@ -140,7 +208,7 @@ Return ONLY a JSON array of the top {top_n} campaigns sorted by fit_score descen
 ]
 
 CAMPAIGN URL LIST ({len(items)} total):
-{json.dumps(items[:65], ensure_ascii=False)}
+{json.dumps(items[:75], ensure_ascii=False)}
 
 VISIBLE DISCOVER CARDS TEXT:
 {cards_text}"""
@@ -170,7 +238,9 @@ def send_scout_report_telegram(picks: List[Dict[str, Any]]) -> bool:
         print("Telegram keys missing; printing report only.")
         return False
 
-    lines = ["<b>Top Content Rewards Campaigns Today</b>", ""]
+    lines = ["<b>Top Filtered Content Rewards Campaigns Today</b>", ""]
+    if not picks:
+        lines.append("?? ???? ?? ???? ????? ?????? ?????????? (>=$1,000 ????? ??????/????/#Ad) ?????.")
     for i, p in enumerate(picks, 1):
         name = html.escape(str(p.get("name", "Campaign")))
         url = html.escape(str(p.get("url", "")))
@@ -189,7 +259,7 @@ def send_scout_report_telegram(picks: List[Dict[str, Any]]) -> bool:
         )
         lines.append("")
 
-    msg = "\n".join(lines)[:4096]
+    msg = "\n".join(lines)[:4000]
     r = requests.post(
         f"https://api.telegram.org/bot{tok}/sendMessage",
         json={"chat_id": cid, "text": msg, "parse_mode": "HTML", "disable_web_page_preview": True},
@@ -203,21 +273,10 @@ def send_scout_report_telegram(picks: List[Dict[str, Any]]) -> bool:
     return False
 
 
-
 def enrich_picks_with_details(picks: List[Dict[str, Any]], items: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
-    import os
     url_map = {it.get("name", "").lower(): it.get("url", "") for it in items if it.get("url")}
     id_map = {it.get("id", ""): it.get("url", "") for it in items if it.get("url")}
-    keys = {}
-    try:
-        from config import get_api_keys
-        keys = get_api_keys()
-    except Exception:
-        try:
-            from src.config import get_api_keys
-            keys = get_api_keys()
-        except Exception:
-            pass
+    keys = get_api_keys()
     gkey = keys.get("gemini_api_key") or os.environ.get("GEMINI_API_KEY", "")
     groq_key = keys.get("groq_api_key") or os.environ.get("GROQ_API_KEY", "")
 
@@ -230,6 +289,7 @@ def enrich_picks_with_details(picks: List[Dict[str, Any]], items: List[Dict[str,
             resp = requests.get(c_url, headers={"User-Agent": "Mozilla/5.0"}, timeout=15)
             if resp.status_code != 200:
                 continue
+            resp.encoding = "utf-8"
             raw_html = resp.text
             unesc = raw_html.replace('\\"', '"').replace("\\/", "/").replace("\\n", " ")
             ext_links = []
@@ -246,7 +306,7 @@ def enrich_picks_with_details(picks: List[Dict[str, Any]], items: List[Dict[str,
             prompt = (
                 "Extract campaign details from this Content Rewards campaign page.\n"
                 "Return ONLY valid JSON: "
-                '{"budget_left":"exact remaining $ or Unknown","requires_ad":"Yes (#Ad) or No (Organic) or Unknown (Login)","rules_ar":"concise 1-2 line Arabic summary of geo rules, hashtags, end-card, min views, or Login required"}.\n'
+                '{"budget_left":"exact remaining $ or Unknown","requires_ad":"Yes (#Ad) or No (Organic) or Unknown (Login)","is_music_or_gambling_or_crypto":"Yes or No","geo_restriction":"None or exact geo trap e.g. 60% Tier 1 / US-only","requires_bio_or_desc_link":"Yes or No","rules_ar":"concise 1-2 line Arabic summary of rules, hashtags, end-card, min views, or Login required"}.\n'
                 f"Text: {combined}"
             )
             info = None
@@ -278,20 +338,32 @@ def enrich_picks_with_details(picks: List[Dict[str, Any]], items: List[Dict[str,
 
             extra = []
             if info:
-                bl = info.get("budget_left", "?")
-                ad = info.get("requires_ad", "?")
-                rl = info.get("rules_ar", "")
-                extra.append(f"Ø§Ù„Ù…ØªØ¨Ù‚ÙŠ: {bl} | #Ad: {ad}")
+                p["budget_left"] = info.get("budget_left", "Unknown")
+                p["requires_ad"] = info.get("requires_ad", "Unknown")
+                p["rules_ar"] = info.get("rules_ar", "")
+                p["is_banned_category"] = str(info.get("is_music_or_gambling_or_crypto", "No")).lower().startswith("yes")
+                p["geo_restriction"] = str(info.get("geo_restriction", "None"))
+                p["requires_link"] = str(info.get("requires_bio_or_desc_link", "No")).lower().startswith("yes")
+
+                bl = p["budget_left"]
+                ad = p["requires_ad"]
+                rl = p["rules_ar"]
+                extra.append(f"???????: {bl} | #Ad: {ad}")
+                if p["geo_restriction"].lower() not in ("none", "unknown", ""):
+                    extra.append(f"?????? ?????????: {p['geo_restriction']}")
+                if p["requires_link"]:
+                    extra.append("?? ????? ?????? ?? ??????/????? (?????? ?? IG/TikTok ?? ??? ????? YT)")
                 if rl:
-                    extra.append(f"Ø§Ù„Ø´Ø±ÙˆØ·: {rl}")
+                    extra.append(f"??????: {rl}")
             if ext_links:
-                extra.append("Ø±ÙˆØ§Ø¨Ø· Ø§Ù„ØªØ­Ù…ÙŠÙ„: " + " | ".join(ext_links[:3]))
+                extra.append("????? ???????: " + " | ".join(ext_links[:3]))
             if extra:
                 base_why = p.get("why") or p.get("reason_ar") or ""
                 p["why"] = (base_why + "\n" + "\n".join(extra)).strip()
         except Exception as e:
             print(f"Detail enrich skip for {c_url}: {e}")
     return picks
+
 
 def main() -> int:
     parser = argparse.ArgumentParser(description="Scout best clipping campaigns")
@@ -313,18 +385,45 @@ def main() -> int:
         print("No brand-new unseen campaigns today.")
         return 0
 
-    picks = rank_campaigns_with_ai(candidates, data["cards_text"], top_n=args.top)
-    if not picks:
+    pool_n = max(args.top * 3, 12)
+    raw_picks = rank_campaigns_with_ai(candidates, data["cards_text"], top_n=pool_n)
+    if not raw_picks:
         print("AI returned no ranked campaigns.")
         return 1
 
-    print("\n--- TOP CAMPAIGNS ---")
-    for i, p in enumerate(picks, 1):
-        print(f"#{i} [{p.get('fit_score')}/100] {p.get('name')} | {p.get('cpm')} | {p.get('budget')} | {p.get('url')}")
+    pre_filtered = []
+    for p in raw_picks:
+        reason = _is_hard_banned(p)
+        if reason:
+            print(f"[SKIP pre-filter] {p.get('name')} -> {reason}")
+            continue
+        pre_filtered.append(p)
 
-    picks = enrich_picks_with_details(picks, items)
+    enriched = enrich_picks_with_details(pre_filtered, items)
+
+    final_picks = []
+    for p in enriched:
+        if p.get("is_banned_category"):
+            print(f"[SKIP post-filter] {p.get('name')} -> music/gambling/crypto")
+            continue
+        geo = str(p.get("geo_restriction", "")).lower()
+        if any(g in geo for g in ("us-only", "us only", "70%", "60%", "50%", "gulf", "gcc", "tier 1 only")):
+            print(f"[SKIP post-filter] {p.get('name')} -> geo trap ({geo})")
+            continue
+        reason = _is_hard_banned(p)
+        if reason:
+            print(f"[SKIP post-filter] {p.get('name')} -> {reason}")
+            continue
+        final_picks.append(p)
+        if len(final_picks) >= args.top:
+            break
+
+    print("\n--- FINAL FILTERED TOP CAMPAIGNS ---")
+    for i, p in enumerate(final_picks, 1):
+        print(f"#{i} [{p.get('fit_score')}/100] {p.get('name')} | {p.get('cpm')} | {p.get('budget')} | {p.get('budget_left', '?')} | {p.get('url')}")
+
     if not args.no_notify:
-        send_scout_report_telegram(picks)
+        send_scout_report_telegram(final_picks)
 
     new_seen = list(dict.fromkeys(seen + [it["id"] for it in items]))
     save_seen(new_seen)
@@ -333,4 +432,3 @@ def main() -> int:
 
 if __name__ == "__main__":
     sys.exit(main())
-
