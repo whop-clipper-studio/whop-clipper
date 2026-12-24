@@ -58,6 +58,40 @@ def download_video_segment(video_id: str, start_sec: float, end_sec: float, outp
         if f_res.returncode == 0 and output_path.exists() and output_path.stat().st_size > 10000:
             return output_path
         print(f"ffmpeg direct seek error: {f_res.stderr[-500:]}")
+
+    # Attempt 3: Standard cached yt-dlp download (<=720p) + ffprobe duration clamp + local ffmpeg trim
+    cache_full = output_path.parent / f"_full_{video_id}.mp4"
+    if not cache_full.exists() or cache_full.stat().st_size < 50000:
+        dl_cmd = [
+            sys.executable, "-m", "yt_dlp",
+            "-f", "b[height<=720][ext=mp4]/bv*[height<=720][ext=mp4]+ba[ext=m4a]/b[height<=480]/b",
+            "--merge-output-format", "mp4",
+            "-o", str(cache_full),
+            "--no-part", "--no-warnings",
+        ]
+        if cookies_path and Path(cookies_path).exists():
+            dl_cmd.extend(["--cookies", cookies_path])
+        dl_cmd.append(url)
+        dl_res = subprocess.run(dl_cmd, capture_output=True, text=True, timeout=600)
+        if dl_res.returncode != 0 or not cache_full.exists():
+            print(f"Full yt-dlp fallback error: {dl_res.stderr[-400:]}")
+            return None
+    pr = subprocess.run(
+        ["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "default=noprint_wrappers=1:nokey=1", str(cache_full)],
+        capture_output=True, text=True
+    )
+    real_dur = float(pr.stdout.strip() or 0)
+    if real_dur > 5.0 and s_pad >= real_dur - 3.0:
+        print(f"Adjusting out-of-range timestamp {s_pad:.1f}s for video duration {real_dur:.1f}s")
+        s_pad = max(0.0, real_dur * 0.35)
+        dur = min(dur, max(5.0, real_dur - s_pad - 1.0))
+    trim_res = subprocess.run(
+        ["ffmpeg", "-y", "-ss", f"{s_pad:.2f}", "-i", str(cache_full), "-t", f"{dur:.2f}", "-c:v", "libx264", "-preset", "ultrafast", "-crf", "20", "-c:a", "aac", "-b:a", "128k", str(output_path)],
+        capture_output=True, text=True, timeout=300
+    )
+    if trim_res.returncode == 0 and output_path.exists() and output_path.stat().st_size > 10000:
+        return output_path
+    print(f"Local trim error: {trim_res.stderr[-400:]}")
     return None
 
 def transcribe_numpy_whisper(video_path: Path) -> List[Dict[str, Any]]:
