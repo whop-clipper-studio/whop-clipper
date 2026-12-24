@@ -12,12 +12,15 @@ else:
 def download_video_segment(video_id: str, start_sec: float, end_sec: float, output_path: Path, cookies_path: Optional[str] = None) -> Optional[Path]:
     url = f"https://www.youtube.com/watch?v={video_id}"
     s_pad, e_pad = max(0.0, start_sec - 0.5), end_sec + 0.5
+    dur = max(2.0, e_pad - s_pad)
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+
+    # Attempt 1: yt-dlp --download-sections (without --force-keyframes-at-cuts which triggers Invalid argument on long streams)
     cmd = [
         sys.executable, "-m", "yt_dlp",
-        "-f", "bv*[height<=720]+ba/b[height<=720]/bv*+ba/b",
+        "-f", "bv*[height<=720][ext=mp4]+ba[ext=m4a]/b[height<=720][ext=mp4]/bv*[height<=720]+ba/b",
         "--merge-output-format", "mp4",
         "--download-sections", f"*{s_pad:.1f}-{e_pad:.1f}",
-        "--force-keyframes-at-cuts",
         "-o", str(output_path),
         "--no-part", "--no-warnings",
     ]
@@ -25,9 +28,36 @@ def download_video_segment(video_id: str, start_sec: float, end_sec: float, outp
         cmd.extend(["--cookies", cookies_path])
     cmd.append(url)
     res = subprocess.run(cmd, capture_output=True, text=True, timeout=420)
-    if res.returncode == 0 and output_path.exists():
+    if res.returncode == 0 and output_path.exists() and output_path.stat().st_size > 10000:
         return output_path
-    print(f"yt-dlp error: {res.stderr[-600:]}")
+    print(f"yt-dlp sections fallback triggered: {res.stderr[-300:]}")
+    try:
+        output_path.unlink(missing_ok=True)
+    except Exception:
+        pass
+
+    # Attempt 2: Direct stream URLs via yt-dlp -g + ffmpeg HTTP range seek
+    g_cmd = [
+        sys.executable, "-m", "yt_dlp",
+        "-g", "-f", "bv*[height<=720][ext=mp4]+ba[ext=m4a]/b[height<=720][ext=mp4]/b",
+        "--no-warnings",
+    ]
+    if cookies_path and Path(cookies_path).exists():
+        g_cmd.extend(["--cookies", cookies_path])
+    g_cmd.append(url)
+    g_res = subprocess.run(g_cmd, capture_output=True, text=True, timeout=120)
+    stream_urls = [u.strip() for u in g_res.stdout.splitlines() if u.strip().startswith("http")]
+    if stream_urls:
+        ff_cmd = ["ffmpeg", "-y"]
+        for su in stream_urls[:2]:
+            ff_cmd.extend(["-reconnect", "1", "-reconnect_streamed", "1", "-reconnect_delay_max", "5", "-ss", f"{s_pad:.2f}", "-t", f"{dur:.2f}", "-i", su])
+        if len(stream_urls) >= 2:
+            ff_cmd.extend(["-map", "0:v:0", "-map", "1:a:0"])
+        ff_cmd.extend(["-c:v", "libx264", "-preset", "ultrafast", "-crf", "20", "-c:a", "aac", "-b:a", "128k", str(output_path)])
+        f_res = subprocess.run(ff_cmd, capture_output=True, text=True, timeout=300)
+        if f_res.returncode == 0 and output_path.exists() and output_path.stat().st_size > 10000:
+            return output_path
+        print(f"ffmpeg direct seek error: {f_res.stderr[-500:]}")
     return None
 
 def transcribe_numpy_whisper(video_path: Path) -> List[Dict[str, Any]]:
